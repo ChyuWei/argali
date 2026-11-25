@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { MockHerdrCore } from "../src/mock/mockCore.js";
-import { ControlPlaneManager } from "../src/manager.js";
+import { LensManager } from "../src/manager.js";
 
 describe("end-to-end framed socket + VT grid + parser + optimistic-lock injection", () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -15,10 +15,10 @@ describe("end-to-end framed socket + VT grid + parser + optimistic-lock injectio
   });
 
   it("extracts Claude/Codex prompts over Unix socket framed mode and safely injects choices", async () => {
-    const fixtureDir = await fs.mkdtemp(path.join("/tmp", "herdr-cp-fixtures-"));
+    const fixtureDir = await fs.mkdtemp(path.join("/tmp", "herdr-lens-fixtures-"));
     const mock = new MockHerdrCore();
     const socketPath = await mock.start(true);
-    const manager = new ControlPlaneManager({
+    const manager = new LensManager({
       socketPath,
       mode: "mock",
       fixedCols: 200,

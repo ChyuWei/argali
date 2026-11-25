@@ -14,7 +14,7 @@ const CAPTURE_DIR = path.resolve(process.cwd(), "../../fixtures/claude-ci");
  * temp HOME / CLAUDE_CONFIG_DIR and a deterministic local Anthropic SSE server.
  * Zero API cost, zero host config mutation, 100% deterministic approval prompts.
  *
- * Run via: RUN_CLAUDE_CI=1 npm -w @herdr-cp/server run test -- test/claude-real.integration.test.ts
+ * Run via: RUN_CLAUDE_CI=1 npm -w @herdr-lens/server run test -- test/claude-real.integration.test.ts
  */
 describe.skipIf(!ENABLED)("real Claude Code TUI parser CI suite (Dummy Anthropic Provider)", () => {
   const cleanups: Array<() => Promise<void>> = [];

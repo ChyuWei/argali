@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { ScreenGrid } from "@herdr-cp/protocol";
+import type { ScreenGrid } from "@herdr-lens/protocol";
 
 /**
  * Deterministic short hash over the active bottom region of the terminal grid

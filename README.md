@@ -1,4 +1,4 @@
-# Herdr Control Plane
+# Herdr Lens
 
 一个架在 `herdr-core` 之上的**零侵入 Agent GUI 架子**（桌面 & 手机通用）。
 
@@ -13,7 +13,7 @@
 * **纯黑盒交互提取**：宿主机用 `@xterm/headless` 维护完整 Cell 样式网格，只从底部活动窗口提取四类原语（`choice` / `confirm` / `text_input` / `fallback`），附带 `snapshotHash` 乐观锁防误触，再通过 `herdr-core` 的 `terminal.keys` / `terminal.send` 注入按键。
 * **白名单门控**：依托 `herdr-core` 的 `foreground` 进程检测，不在支持范围内的程序直接返回 `terminal_only`，不瞎弹窗。
 * **常驻逃生舱**：实时终端始终可见并带虚拟快捷键栏，任何未识别交互都能直接接管，永不死锁。
-* **全端共用 TS 协议**：Server、Web 与后续手机 App 共享 `@herdr-cp/protocol`。
+* **全端共用 TS 协议**：Server、Web 与后续手机 App 共享 `@herdr-lens/protocol`。
 
 **我们明确不做：**
 * **不做重型编排**：不替你管 Git Worktree 调度、分支合并或复杂审批流引擎——工作流怎么搭交给用户自己（后续如有工作流，也只作为可选外挂，绝不写死在架子里）。
@@ -42,10 +42,10 @@
 .
 ├── herdr-core/                   # 官方 herdr-core 源码（只读参考）
 ├── packages/
-│   ├── protocol/                 # @herdr-cp/protocol：前后端 & 手机端共享类型
-│   ├── parsers/                  # @herdr-cp/parsers：独立模块化解析包（Claude / Pi / Codex 适配器 + 注册表）
-│   ├── server/                   # @herdr-cp/server：Framed 客户端、VT 网格、HTTP/WS、Mock Core
-│   └── web/                      # @herdr-cp/web：双栏调试页（实时终端 + 交互卡片 / JSON / Capture）
+│   ├── protocol/                 # @herdr-lens/protocol：前后端 & 手机端共享类型
+│   ├── parsers/                  # @herdr-lens/parsers：独立模块化解析包（Claude / Pi / Codex 适配器 + 注册表）
+│   ├── server/                   # @herdr-lens/server：Framed 客户端、VT 网格、HTTP/WS、Mock Core
+│   └── web/                      # @herdr-lens/web：双栏调试页（实时终端 + 交互卡片 / JSON / Capture）
 └── .github/workflows/ci.yml      # 单测 + 真实 Claude Code / Pi 自动回归 CI
 ```
 
@@ -69,11 +69,11 @@ npm run test:claude-ci
 启动本地调试服务（默认使用隔离 Mock Core，打开 `http://127.0.0.1:4318`，局域网手机也可访问）：
 
 ```sh
-npm -w @herdr-cp/server run start
+npm -w @herdr-lens/server run start
 ```
 
 连接你自己独立隔离的 `herdr-core` 测试实例（建议配合独立 `HC_SESSION`）：
 
 ```sh
-HC_SOCKET=/path/to/your-isolated.sock FIXED_COLS=200 FIXED_ROWS=120 npm -w @herdr-cp/server run start
+HC_SOCKET=/path/to/your-isolated.sock FIXED_COLS=200 FIXED_ROWS=120 npm -w @herdr-lens/server run start
 ```

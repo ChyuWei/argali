@@ -1,4 +1,4 @@
-import type { ExtractedInteraction, ScreenGrid, TerminalMeta } from "@herdr-cp/protocol";
+import type { ExtractedInteraction, ScreenGrid, TerminalMeta } from "@herdr-lens/protocol";
 import {
   looksLikeWorkingGeneric,
   tryExtractConfirm,

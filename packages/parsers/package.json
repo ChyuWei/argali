@@ -1,5 +1,5 @@
 {
-  "name": "@herdr-cp/parsers",
+  "name": "@herdr-lens/parsers",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@herdr-cp/protocol": "*"
+    "@herdr-lens/protocol": "*"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

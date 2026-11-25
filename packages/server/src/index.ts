@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ActionRequest, CliHint, ServerWsMessage } from "@herdr-cp/protocol";
-import { ControlPlaneManager } from "./manager.js";
+import type { ActionRequest, CliHint, ServerWsMessage } from "@herdr-lens/protocol";
+import { LensManager } from "./manager.js";
 import { MockHerdrCore } from "./mock/mockCore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,13 +80,13 @@ export async function startServer() {
     mode = "mock";
     mockCore = new MockHerdrCore();
     socketPath = await mockCore.start(true);
-    console.log(`[herdr-cp] Running in isolated MOCK herdr-core mode (${socketPath})`);
-    console.log(`[herdr-cp] Set HC_SOCKET=/path/to/isolated.sock to connect to a real herdr-core.`);
+    console.log(`[herdr-lens] Running in isolated MOCK herdr-core mode (${socketPath})`);
+    console.log(`[herdr-lens] Set HC_SOCKET=/path/to/isolated.sock to connect to a real herdr-core.`);
   } else {
-    console.log(`[herdr-cp] Connecting to explicit herdr-core socket: ${socketPath}`);
+    console.log(`[herdr-lens] Connecting to explicit herdr-core socket: ${socketPath}`);
   }
 
-  const manager = new ControlPlaneManager({
+  const manager = new LensManager({
     socketPath,
     mode,
     fixedCols: FIXED_COLS,
@@ -271,7 +271,7 @@ export async function startServer() {
   });
 
   await new Promise<void>((resolve) => server.listen(PORT, HOST, resolve));
-  console.log(`[herdr-cp] Server listening on http://${HOST}:${PORT} (fixed grid ${FIXED_COLS}x${FIXED_ROWS})`);
+  console.log(`[herdr-lens] Server listening on http://${HOST}:${PORT} (fixed grid ${FIXED_COLS}x${FIXED_ROWS})`);
 
   const shutdown = async () => {
     wss.close();

@@ -9,7 +9,7 @@ import type {
   OscStatusRecord,
   ScreenGrid,
   TerminalSnapshot,
-} from "@herdr-cp/protocol";
+} from "@herdr-lens/protocol";
 import {
   HerdrClient,
   type AttachStreamHandle,
@@ -34,7 +34,7 @@ interface ManagedTerminal {
 
 const MAX_RECENT_VT_BYTES = 128 * 1024;
 
-export interface ControlPlaneManagerOptions {
+export interface LensManagerOptions {
   socketPath: string;
   mode: "mock" | "herdr";
   fixedCols?: number;
@@ -49,7 +49,7 @@ export interface ControlPlaneManagerOptions {
  * Orchestrates herdr-core connection, fixed-size headless VT emulation,
  * bottom-grid extraction, optimistic-locked key injection, and fixture capture.
  */
-export class ControlPlaneManager extends EventEmitter {
+export class LensManager extends EventEmitter {
   readonly mode: "mock" | "herdr";
   readonly socketPath: string;
   readonly fixedSize: { cols: number; rows: number };
@@ -61,7 +61,7 @@ export class ControlPlaneManager extends EventEmitter {
   private readonly settleMs: number;
   private readonly supportedClis: CliHint[];
 
-  constructor(options: ControlPlaneManagerOptions) {
+  constructor(options: LensManagerOptions) {
     super();
     this.mode = options.mode;
     this.socketPath = options.socketPath;

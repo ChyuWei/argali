@@ -6,7 +6,7 @@ import type {
   ScreenGrid,
   TerminalMeta,
   TerminalOnlyInteraction,
-} from "@herdr-cp/protocol";
+} from "@herdr-lens/protocol";
 import { computeBottomSnapshotHash, computeVisibleScreenHash } from "./hash.js";
 import {
   getNonEmptyBottomRows,

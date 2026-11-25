@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ExtractedInteraction, ScreenGrid } from "@herdr-cp/protocol";
+import type { ExtractedInteraction, ScreenGrid } from "@herdr-lens/protocol";
 import { HeadlessVtGrid } from "../../src/vt/grid.js";
 import { ScreenTracker, type TrackerStateSnapshot } from "../../src/vt/tracker.js";
 

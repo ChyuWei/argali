@@ -6,7 +6,7 @@ import type {
   GitDiffSnapshot,
   ServerWsMessage,
   TerminalSnapshot,
-} from "@herdr-cp/protocol";
+} from "@herdr-lens/protocol";
 
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -209,7 +209,7 @@ export function App() {
     <div className="layout">
       <header className="topbar">
         <div className="brand">
-          <span>Herdr Parser Lab</span>
+          <span>Herdr Lens</span>
           <span className="badge">{mode === "mock" ? "MOCK CORE" : "LIVE HERDR-CORE"}</span>
           <span className="badge">
             Grid {fixedSize.cols}×{fixedSize.rows}

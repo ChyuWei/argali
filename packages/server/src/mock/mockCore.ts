@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { OscStatusRecord } from "@herdr-cp/protocol";
+import type { OscStatusRecord } from "@herdr-lens/protocol";
 import {
   FrameDecoder,
   FrameKind,
@@ -46,7 +46,7 @@ export class MockHerdrCore {
   constructor(socketPath?: string) {
     this.socketPath =
       socketPath ??
-      path.join("/tmp", `herdr-cp-mock-${process.pid}-${Date.now()}.sock`);
+      path.join("/tmp", `herdr-lens-mock-${process.pid}-${Date.now()}.sock`);
   }
 
   async start(seedDemos = true): Promise<string> {

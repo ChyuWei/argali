@@ -1,5 +1,5 @@
 {
-  "name": "herdr-control-plane",
+  "name": "herdr-lens",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,11 +7,11 @@
     "packages/*"
   ],
   "scripts": {
-    "dev:server": "npm -w @herdr-cp/server run dev",
-    "dev:web": "npm -w @herdr-cp/web run dev",
-    "build": "npm -w @herdr-cp/protocol run build && npm -w @herdr-cp/parsers run build && npm -w @herdr-cp/server run build && npm -w @herdr-cp/web run build",
-    "test": "npm -w @herdr-cp/server run test",
-    "test:claude-ci": "RUN_CLAUDE_CI=1 npm -w @herdr-cp/server run test -- test/claude-real.integration.test.ts",
-    "test:pi-ci": "RUN_PI_CI=1 npm -w @herdr-cp/server run test -- test/pi-real.integration.test.ts"
+    "dev:server": "npm -w @herdr-lens/server run dev",
+    "dev:web": "npm -w @herdr-lens/web run dev",
+    "build": "npm -w @herdr-lens/protocol run build && npm -w @herdr-lens/parsers run build && npm -w @herdr-lens/server run build && npm -w @herdr-lens/web run build",
+    "test": "npm -w @herdr-lens/server run test",
+    "test:claude-ci": "RUN_CLAUDE_CI=1 npm -w @herdr-lens/server run test -- test/claude-real.integration.test.ts",
+    "test:pi-ci": "RUN_PI_CI=1 npm -w @herdr-lens/server run test -- test/pi-real.integration.test.ts"
   }
 }

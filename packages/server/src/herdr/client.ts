@@ -1,6 +1,6 @@
 import net from "node:net";
 import { EventEmitter } from "node:events";
-import type { ForegroundProcess, OscStatusRecord } from "@herdr-cp/protocol";
+import type { ForegroundProcess, OscStatusRecord } from "@herdr-lens/protocol";
 import {
   FrameDecoder,
   FrameKind,

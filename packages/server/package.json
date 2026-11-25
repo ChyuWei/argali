@@ -1,5 +1,5 @@
 {
-  "name": "@herdr-cp/server",
+  "name": "@herdr-lens/server",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -10,8 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@herdr-cp/parsers": "*",
-    "@herdr-cp/protocol": "*",
+    "@herdr-lens/parsers": "*",
+    "@herdr-lens/protocol": "*",
     "@xterm/headless": "^5.5.0",
     "ws": "^8.18.1"
   },

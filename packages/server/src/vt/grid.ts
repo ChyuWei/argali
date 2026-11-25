@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import xtermHeadless from "@xterm/headless";
-import type { CellStyle, GridCell, GridRow, ScreenGrid } from "@herdr-cp/protocol";
+import type { CellStyle, GridCell, GridRow, ScreenGrid } from "@herdr-lens/protocol";
 
 const { Terminal } = xtermHeadless;
 

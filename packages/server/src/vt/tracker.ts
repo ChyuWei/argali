@@ -7,14 +7,14 @@ import type {
   ScreenGrid,
   StateSource,
   TerminalMeta,
-} from "@herdr-cp/protocol";
+} from "@herdr-lens/protocol";
 import {
   computeVisibleScreenHash,
   detectCliHint,
   extractInteraction,
   extractTerminalMeta,
   looksLikeWorking,
-} from "@herdr-cp/parsers";
+} from "@herdr-lens/parsers";
 
 export interface TrackerStateSnapshot {
   cliHint: CliHint;

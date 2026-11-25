@@ -1,5 +1,5 @@
 {
-  "name": "@herdr-cp/web",
+  "name": "@herdr-lens/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "preview": "vite preview --host"
   },
   "dependencies": {
-    "@herdr-cp/protocol": "*",
+    "@herdr-lens/protocol": "*",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "react": "^19.0.0",

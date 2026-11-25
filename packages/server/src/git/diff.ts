@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { GitDiffSnapshot, GitFileStat } from "@herdr-cp/protocol";
+import type { GitDiffSnapshot, GitFileStat } from "@herdr-lens/protocol";
 
 const execFileAsync = promisify(execFile);
 

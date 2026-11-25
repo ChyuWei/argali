@@ -6,7 +6,7 @@ import type {
   GridRow,
   ScreenGrid,
   TextInputInteraction,
-} from "@herdr-cp/protocol";
+} from "@herdr-lens/protocol";
 
 export const BOX_BORDER_RE = /^[\s╭╮╰╯┌┐└┘─━═╌╍┄┅┈┉│┃┼┬┴├┤]+$/;
 export const SPINNER_CHARS_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒✳✶✻✽✢·]/;

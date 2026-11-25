@@ -4,7 +4,7 @@ import {
   detectCliHint,
   extractInteraction,
   extractTerminalMeta,
-} from "@herdr-cp/parsers";
+} from "@herdr-lens/parsers";
 
 async function gridFromVt(vt: string, cols = 120, rows = 40) {
   const engine = new HeadlessVtGrid(cols, rows);
