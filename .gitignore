@@ -1,0 +1,7 @@
+node_modules/
+dist/
+herdr-core/
+fixtures/captured/
+fixtures/claude-ci/
+*.log
+.DS_Store

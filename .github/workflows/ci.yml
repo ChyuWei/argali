@@ -1,0 +1,48 @@
+name: Parser & Real Claude Code CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly canary against latest Claude Code CLI release
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  unit-and-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm install
+      - run: npm run build
+      - run: npm test
+
+  real-claude-code-parser:
+    runs-on: ubuntu-latest
+    needs: unit-and-e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm install
+      - run: npm run build
+      - name: Install latest Claude Code & Pi CLI
+        run: npm install -g @anthropic-ai/claude-code @earendil-works/pi-coding-agent
+      - name: Run real Claude Code integration suite against Dummy Anthropic Provider
+        run: npm run test:claude-ci
+      - name: Run real Pi TUI integration suite
+        run: npm run test:pi-ci
+      - name: Upload captured real Claude Code grid fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-ci-fixtures
+          path: fixtures/claude-ci/*.json
+          if-no-files-found: ignore
