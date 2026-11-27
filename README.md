@@ -4,7 +4,7 @@
 
 A lightweight, zero-intrusion GUI shell for coding agents running on [`herdr-core`](https://github.com/herdrdev/herdr-core) — built for mobile-first H5 / PWA and desktop browsers.
 
-Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no invasive hooks, and no forced workflows.** It observes native coding agents hosted inside `herdr-core` (currently **Claude Code**, **Pi**, and **Antigravity CLI (`agy`)**), surfacing a clean Markdown conversation stream, tap-to-approve prompt cards, and an always-accessible live terminal escape hatch.
+Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no invasive hooks, and no forced workflows.** It observes native coding agents hosted inside `herdr-core` (currently **Claude Code**, **Codex CLI**, **Pi**, and **Antigravity CLI (`agy`)**), surfacing a clean Markdown conversation stream, tap-to-approve prompt cards, and an always-accessible live terminal escape hatch.
 
 ---
 
@@ -12,7 +12,7 @@ Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no i
 
 * **Direct `herdr-core` integration (`observe: true`)**: Connects over `herdr-core`'s framed Unix socket protocol to stream raw VT bytes, OSC 7501 status updates, and foreground process tracking — never pushing browser dimensions back to disturb remote PTY layouts.
 * **Hybrid VT + Read-Only JSONL Parsing (server parses, client renders)**:
-  * **Read-only JSONL transcripts**: Reads native session logs from Claude Code (`~/.claude/projects`), Pi (`~/.pi/agent/sessions`), and Antigravity CLI (`~/.gemini/antigravity-cli/presence` + `brain`) strictly read-only. Renders Markdown replies, normalized tool steps (`read` / `edit` / `run` / `search` / `web` / `agent`), on-demand step `Detail` (including colored diffs), and structured `Ask` prompts.
+  * **Read-only JSONL transcripts**: Reads native session logs from Claude Code (`~/.claude/projects`), Codex CLI (`~/.codex/sessions`), Pi (`~/.pi/agent/sessions`), and Antigravity CLI (`~/.gemini/antigravity-cli/presence` + `brain`) strictly read-only. Renders Markdown replies, normalized tool steps (`read` / `edit` / `run` / `search` / `web` / `agent`), on-demand step `Detail` (including colored diffs), and structured `Ask` prompts.
   * **Live VT grid extraction**: Maintains a host-side `@xterm/headless` cell grid to extract real-time bottom-window interactions (`choice` / `confirm` / `text_input` / `fallback`) with optimistic-lock `snapshotHash` verification before injecting keys.
 * **Allowlist Gate & Live Terminal Escape Hatch**: Foreground processes outside the supported parser allowlist (e.g. `zsh`, `vim`) cleanly stay in `terminal_only` mode with zero false cards. A full live `xterm.js` terminal and virtual keybar remain one tap away at all times.
 * **Agent Status & Unread Tracking**: Combines `herdr-core`'s `status`, `turn`, and `status_ms` signals to display `blocked`, `working`, `done`, `idle`, and `error` states, with per-device unread dots and mobile menu badges for background completions.

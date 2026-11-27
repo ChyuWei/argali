@@ -20,6 +20,38 @@ interface ToastMessage {
   tone: "info" | "error";
 }
 
+const DRAFTS_STORAGE_KEY = "argali:drafts:v1";
+
+function loadStoredDrafts(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.length > 0) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredDrafts(drafts: Record<string, string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (Object.keys(drafts).length === 0) {
+      window.localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+    }
+  } catch {
+    // ignore storage quota / private mode failures
+  }
+}
+
 function getDefaultViewMode(): ViewMode {
   if (typeof window !== "undefined" && window.innerWidth < 860) {
     return "reader";
@@ -34,6 +66,7 @@ export function App() {
     mode,
     fixedSize,
     connectionState,
+    helloCount,
     terminals,
     transcripts,
     terminalList,
@@ -51,7 +84,7 @@ export function App() {
   } = useLensClient();
 
   const [selectedAddress, setSelectedAddress] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadStoredDrafts);
   const [transcriptLimits, setTranscriptLimits] = useState<Record<string, number>>({});
   const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
   const [keybarOverride, setKeybarOverride] = useState<boolean | null>(null);
@@ -93,9 +126,32 @@ export function App() {
   const unreadMap = useUnreadState(terminalList, active?.address ?? null);
 
   useEffect(() => {
+    saveStoredDrafts(drafts);
+  }, [drafts]);
+
+  // Prune persisted drafts once an authoritative terminal list has been received from the server
+  // (covers external terminal_removed events and terminals that ended while disconnected),
+  // without wiping restored drafts before the initial hello arrives.
+  useEffect(() => {
+    if (helloCount === 0) return;
+    setDrafts((prev) => {
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [addr, text] of Object.entries(prev)) {
+        if (addr in terminals) {
+          next[addr] = text;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [helloCount, terminals]);
+
+  useEffect(() => {
     if (!active) return;
     void fetchTranscript(active.address, activeLimit);
-  }, [active?.address, activeLimit, fetchTranscript]);
+  }, [active?.address, activeLimit, helloCount, fetchTranscript]);
 
   const otherAttentionCount = useMemo(
     () =>
@@ -155,9 +211,16 @@ export function App() {
 
   const handleKill = useCallback(async () => {
     if (!active) return;
-    const label = active.name ?? active.address;
-    const ok = await killTerminal(active.address);
+    const addr = active.address;
+    const label = active.name ?? addr;
+    const ok = await killTerminal(addr);
     if (ok) {
+      setDrafts((prev) => {
+        if (!(addr in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[addr];
+        return copy;
+      });
       showToast(`已结束 ${label}`);
     } else {
       showToast("结束终端失败", "error");
@@ -347,6 +410,7 @@ export function App() {
                 busy={busy}
                 showKeybar={keybarVisible}
                 onToggleKeybar={handleToggleKeybar}
+                onOpenTerminal={() => handleViewModeChange("terminal")}
                 onAction={handleAction}
               />
             </>

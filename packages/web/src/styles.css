@@ -1482,6 +1482,31 @@ button:disabled {
   background: rgba(45, 212, 191, 0.08);
 }
 
+.option-row.is-readonly {
+  cursor: default;
+  border-style: dashed;
+}
+
+.option-row.is-readonly:hover {
+  background: var(--bg-elevated);
+}
+
+.option-row.is-readonly:active {
+  transform: none;
+}
+
+.ask-readonly-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.ask-terminal-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
 .option-keycap {
   flex: 0 0 auto;
   min-width: 24px;

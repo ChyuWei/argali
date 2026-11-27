@@ -37,6 +37,17 @@ interface ManagedTerminal {
 
 const MAX_RECENT_VT_BYTES = 128 * 1024;
 
+function transcriptFingerprint(snap: TranscriptSnapshot): string {
+  if (snap.source !== "jsonl") return "none";
+  const last = snap.entries[snap.entries.length - 1];
+  const lastSig = last
+    ? `${last.id}:${last.kind}:${last.text.length}:${
+        last.kind === "assistant" ? last.tools.map((t) => `${t.id}=${t.status}`).join(",") : ""
+      }`
+    : "";
+  return `jsonl|${snap.cli}|${snap.filePath ?? ""}|${snap.sessionId ?? ""}|${snap.updatedAtMs}|${snap.totalEntries}|${snap.activeAsk?.id ?? ""}|${lastSig}`;
+}
+
 export interface LensManagerOptions {
   socketPath: string;
   mode: "mock" | "herdr";
@@ -44,8 +55,12 @@ export interface LensManagerOptions {
   fixedRows?: number;
   fixtureDir: string;
   settleMs?: number;
-  /** Whitelist of CLI types allowed for structured extraction (default: ["claude", "codex"]). */
+  /** Whitelist of CLI types allowed for structured extraction (default: ["claude", "pi", "agy", "codex"]). */
   supportedClis?: CliHint[];
+  /** Optional injected TranscriptReader (e.g. for isolated tests). */
+  transcriptReader?: TranscriptReader;
+  /** Transcript stat polling interval in milliseconds (default: 1500). */
+  transcriptPollMs?: number;
 }
 
 /**
@@ -60,9 +75,11 @@ export class LensManager extends EventEmitter {
 
   private client: HerdrClient;
   private terminals = new Map<string, ManagedTerminal>();
+  private publishedTranscripts = new Map<string, string>();
   private unsubscribeEvents: (() => void) | null = null;
   private transcriptTimer: NodeJS.Timeout | null = null;
-  private readonly transcriptReader = new TranscriptReader();
+  private readonly transcriptReader: TranscriptReader;
+  private readonly transcriptPollMs: number;
   private readonly settleMs: number;
   private readonly supportedClis: CliHint[];
 
@@ -76,6 +93,8 @@ export class LensManager extends EventEmitter {
     };
     this.settleMs = options.settleMs ?? 550;
     this.supportedClis = options.supportedClis ?? ["claude", "pi", "agy", "codex"];
+    this.transcriptReader = options.transcriptReader ?? new TranscriptReader();
+    this.transcriptPollMs = options.transcriptPollMs ?? 1500;
     this.fixtures = new FixtureStore(options.fixtureDir);
     this.client = new HerdrClient(this.socketPath);
   }
@@ -102,7 +121,7 @@ export class LensManager extends EventEmitter {
     // Lightly poll JSONL file stats (no re-parse unless size/mtime changes).
     this.transcriptTimer = setInterval(() => {
       void this.pollTranscripts();
-    }, 1500);
+    }, this.transcriptPollMs);
     this.transcriptTimer.unref?.();
   }
 
@@ -120,6 +139,7 @@ export class LensManager extends EventEmitter {
       this.transcriptReader.clear(managed.record.address);
     }
     this.terminals.clear();
+    this.publishedTranscripts.clear();
     this.client.close();
   }
 
@@ -320,12 +340,22 @@ export class LensManager extends EventEmitter {
     return readGitDiffSnapshot(cwd);
   }
 
+  private emitTranscriptIfChanged(managed: ManagedTerminal, snapshot: TranscriptSnapshot): void {
+    const addr = managed.record.address;
+    const prevFp = this.publishedTranscripts.get(addr) ?? "none";
+    const nextFp = transcriptFingerprint(snapshot);
+    if (nextFp === prevFp) return;
+    this.publishedTranscripts.set(addr, nextFp);
+    this.emit("transcript_update", addr, snapshot);
+    this.emit("terminal_update", this.buildSnapshot(managed));
+  }
+
   async getTranscript(address: string, limit = 120): Promise<TranscriptSnapshot | null> {
     const managed = this.terminals.get(address);
     if (!managed) return null;
     const trackerSnap =
       managed.tracker.getSnapshot() ?? managed.tracker.onGridFrame(managed.vt.snapshot());
-    const { snapshot } = await this.transcriptReader.read(
+    const { snapshot, stale } = await this.transcriptReader.read(
       {
         address: managed.record.address,
         cliHint: trackerSnap.cliHint,
@@ -337,6 +367,10 @@ export class LensManager extends EventEmitter {
       },
       limit,
     );
+    if (this.terminals.get(address) !== managed) return null;
+    if (!stale) {
+      this.emitTranscriptIfChanged(managed, snapshot);
+    }
     return snapshot;
   }
 
@@ -348,7 +382,7 @@ export class LensManager extends EventEmitter {
     if (!managed) return null;
     const trackerSnap =
       managed.tracker.getSnapshot() ?? managed.tracker.onGridFrame(managed.vt.snapshot());
-    return this.transcriptReader.getStepDetail(
+    const { detail, snapshot, stale } = await this.transcriptReader.getStepDetailWithSnapshot(
       {
         address: managed.record.address,
         cliHint: trackerSnap.cliHint,
@@ -360,22 +394,29 @@ export class LensManager extends EventEmitter {
       },
       stepId,
     );
+    if (this.terminals.get(address) !== managed) return null;
+    if (!stale) {
+      this.emitTranscriptIfChanged(managed, snapshot);
+    }
+    return detail;
   }
 
   private async pollTranscripts(): Promise<void> {
-    for (const managed of this.terminals.values()) {
+    for (const managed of [...this.terminals.values()]) {
+      const addr = managed.record.address;
       const trackerSnap = managed.tracker.getSnapshot();
       if (!trackerSnap) continue;
       if (
         trackerSnap.cliHint !== "claude" &&
         trackerSnap.cliHint !== "pi" &&
-        trackerSnap.cliHint !== "agy"
+        trackerSnap.cliHint !== "agy" &&
+        trackerSnap.cliHint !== "codex"
       ) {
         continue;
       }
       try {
-        const { snapshot, changed } = await this.transcriptReader.read({
-          address: managed.record.address,
+        const { snapshot, stale } = await this.transcriptReader.read({
+          address: addr,
           cliHint: trackerSnap.cliHint,
           cwd: managed.record.cwd ?? process.cwd(),
           argv: managed.record.argv ?? [],
@@ -383,9 +424,8 @@ export class LensManager extends EventEmitter {
           foreground: trackerSnap.foreground,
           mode: this.mode,
         });
-        if (changed) {
-          this.emit("transcript_update", managed.record.address, snapshot);
-          this.emit("terminal_update", this.buildSnapshot(managed));
+        if (!stale && this.terminals.get(addr) === managed) {
+          this.emitTranscriptIfChanged(managed, snapshot);
         }
       } catch {
         // non-fatal; next tick will retry
@@ -470,14 +510,9 @@ export class LensManager extends EventEmitter {
     managed.attach = handle;
     // Wait briefly for initial paint flush if queued immediately.
     await managed.writeChain;
-    // Prime transcript cache asynchronously without blocking attach.
-    void this.getTranscript(rec.address).then((snap) => {
-      if (snap && snap.source === "jsonl" && snap.totalEntries > 0) {
-        this.emit("transcript_update", rec.address, snap);
-        const cur = this.terminals.get(rec.address);
-        if (cur) this.emit("terminal_update", this.buildSnapshot(cur));
-      }
-    });
+    // Prime transcript cache asynchronously without blocking attach
+    // (getTranscript itself publishes via emitTranscriptIfChanged if still live & current).
+    void this.getTranscript(rec.address);
     this.emit("terminal_update", this.buildSnapshot(managed));
     return managed;
   }
@@ -510,6 +545,7 @@ export class LensManager extends EventEmitter {
         managed.tracker.dispose();
         managed.vt.dispose();
         this.transcriptReader.clear(addr);
+        this.publishedTranscripts.delete(addr);
         this.terminals.delete(addr);
         this.emit("terminal_removed", addr);
       }

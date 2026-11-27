@@ -10,7 +10,30 @@ interface InteractionDockProps {
   busy: boolean;
   showKeybar: boolean;
   onToggleKeybar: () => void;
+  onOpenTerminal: () => void;
   onAction: (action: ActionRequest) => Promise<boolean>;
+}
+
+/**
+ * Only enrich a live VT choice menu with JSONL Ask metadata when the option count
+ * and labels reliably correspond to the currently rendered terminal menu.
+ */
+function findMatchingAskQuestion(
+  vtOptions: Array<{ label: string }>,
+  activeAsk?: TranscriptAsk | null,
+): TranscriptAsk["questions"][number] | undefined {
+  const q = activeAsk?.questions[0];
+  if (!q || q.options.length === 0 || q.options.length !== vtOptions.length) {
+    return undefined;
+  }
+  const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const allMatch = vtOptions.every((opt, idx) => {
+    const vtLabel = normalize(opt.label);
+    const askLabel = normalize(q.options[idx]?.label ?? "");
+    if (!vtLabel || !askLabel) return false;
+    return vtLabel.includes(askLabel) || askLabel.includes(vtLabel);
+  });
+  return allMatch ? q : undefined;
 }
 
 export function InteractionDock({
@@ -22,6 +45,7 @@ export function InteractionDock({
   busy,
   showKeybar,
   onToggleKeybar,
+  onOpenTerminal,
   onAction,
 }: InteractionDockProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -94,8 +118,7 @@ export function InteractionDock({
             ? "等待你的选择"
             : "请选择一项";
 
-    const matchingAskQ =
-      intent === "question" && activeAsk?.questions.length ? activeAsk.questions[0] : undefined;
+    const matchingAskQ = findMatchingAskQuestion(interaction.options, activeAsk);
     const displayTitle = matchingAskQ?.text ?? interaction.title ?? "";
     const extraContextLines = interaction.contextLines.filter(
       (line) => line.trim().length > 0 && line.trim() !== displayTitle.trim(),
@@ -176,76 +199,12 @@ export function InteractionDock({
     );
   }
 
-  // Hybrid Fallback: Structured JSONL Ask (e.g. agy ask_question / Claude AskUserQuestion)
-  // when VT did not match a numbered menu.
-  if (
+  // Log-only structured Ask (no reliably matched live VT choice menu):
+  // NEVER inject raw unhashed keys; show read-only preview + direct jump to live terminal.
+  const hasLogOnlyAsk =
     interaction.kind !== "confirm" &&
-    activeAsk &&
-    activeAsk.questions.length > 0 &&
-    activeAsk.questions[0].options.length > 0
-  ) {
-    const q = activeAsk.questions[0];
-    return (
-      <div className="dock-container" aria-live="polite">
-        <div className="dock-column">
-          {collapsed ? (
-            <button
-              className="prompt-pill intent-question"
-              onClick={() => setCollapsed(false)}
-            >
-              <span className="pulse-dot" />
-              <span className="prompt-pill-text">
-                {q.text} · {q.options.length} 项
-              </span>
-              <span className="prompt-pill-action">展开</span>
-            </button>
-          ) : (
-            <div className="prompt-card intent-question">
-              <div className="prompt-head">
-                <span className="prompt-status-label intent-question">
-                  {q.header ? `交互提问 · ${q.header}` : "交互提问（来自会话记录）"}
-                  {activeAsk.questions.length > 1 && ` · 共 ${activeAsk.questions.length} 题`}
-                </span>
-                <button
-                  className="ghost-text-btn"
-                  onClick={() => setCollapsed(true)}
-                  aria-label="暂时收起"
-                >
-                  收起
-                </button>
-              </div>
-              <div className="prompt-question">{q.text}</div>
-              {q.multi && <div className="ask-multi-hint">支持多选；若需多选可切到终端模式操作</div>}
-              <div className="prompt-options">
-                {q.options.map((opt, idx) => (
-                  <button
-                    key={idx}
-                    className="option-row"
-                    disabled={busy}
-                    onClick={() => {
-                      const keys: string[] = [];
-                      for (let step = 0; step < idx; step++) keys.push("down");
-                      keys.push("enter");
-                      void onAction({ type: "keys", keys });
-                    }}
-                  >
-                    <span className="option-keycap">{idx + 1}</span>
-                    <span className="option-copy">
-                      <span className="option-label">
-                        {opt.label}
-                        {opt.recommended && <span className="rec-badge">推荐</span>}
-                      </span>
-                      {opt.description && <span className="option-desc">{opt.description}</span>}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
+    Boolean(activeAsk && activeAsk.questions.length > 0 && activeAsk.questions[0].options.length > 0);
+  const logOnlyAskQuestion = hasLogOnlyAsk ? activeAsk!.questions[0] : null;
 
   // Classic [y/N] Confirmation Card
   if (interaction.kind === "confirm") {
@@ -305,6 +264,69 @@ export function InteractionDock({
   return (
     <div className="dock-container">
       <div className="dock-column">
+        {logOnlyAskQuestion &&
+          (collapsed ? (
+            <button
+              type="button"
+              className="prompt-pill intent-question"
+              onClick={() => setCollapsed(false)}
+            >
+              <span className="pulse-dot" />
+              <span className="prompt-pill-text">
+                {logOnlyAskQuestion.text} · {logOnlyAskQuestion.options.length} 项（仅日志）
+              </span>
+              <span className="prompt-pill-action">展开</span>
+            </button>
+          ) : (
+            <div className="prompt-card intent-question is-readonly" aria-live="polite">
+              <div className="prompt-head">
+                <span className="prompt-status-label intent-question">
+                  {logOnlyAskQuestion.header
+                    ? `会话提问 · ${logOnlyAskQuestion.header}`
+                    : "会话提问（仅日志）"}
+                  {activeAsk && activeAsk.questions.length > 1
+                    ? ` · 共 ${activeAsk.questions.length} 题`
+                    : ""}
+                </span>
+                <button
+                  type="button"
+                  className="ghost-text-btn"
+                  onClick={() => setCollapsed(true)}
+                  aria-label="暂时收起"
+                >
+                  收起
+                </button>
+              </div>
+              <div className="prompt-question">{logOnlyAskQuestion.text}</div>
+              <div className="ask-multi-hint">
+                当前未在实时终端匹配到对应选项菜单，为避免误发按键请前往终端确认。
+              </div>
+              <div className="prompt-options" role="list">
+                {logOnlyAskQuestion.options.map((opt, idx) => (
+                  <div key={idx} className="option-row is-readonly" role="listitem">
+                    <span className="option-keycap">{idx + 1}</span>
+                    <span className="option-copy">
+                      <span className="option-label">
+                        {opt.label}
+                        {opt.recommended && <span className="rec-badge">推荐</span>}
+                      </span>
+                      {opt.description && <span className="option-desc">{opt.description}</span>}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="ask-readonly-actions">
+                <button
+                  type="button"
+                  className="primary-pill ask-terminal-btn"
+                  onClick={onOpenTerminal}
+                >
+                  前往终端处理
+                </button>
+              </div>
+            </div>
+          ))}
+
         {interaction.kind === "text_input" && interaction.prompt && (
           <div className="composer-callout">{interaction.prompt}</div>
         )}

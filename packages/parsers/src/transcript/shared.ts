@@ -83,7 +83,7 @@ export function buildToolStep(
   const obj = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
 
   let kind: ToolStepKind = "other";
-  if (["read", "read_file", "view_file", "list_dir", "ls"].includes(lower)) {
+  if (["read", "read_file", "view_file", "view_image", "list_dir", "ls"].includes(lower)) {
     kind = "read";
   } else if (
     [
@@ -96,16 +96,29 @@ export function buildToolStep(
       "write_to_file",
       "replace_file_content",
       "multi_replace_file_content",
+      "apply_patch",
+      "file_change",
     ].includes(lower)
   ) {
     kind = "edit";
-  } else if (["bash", "run_command", "shell", "exec"].includes(lower)) {
+  } else if (
+    [
+      "bash",
+      "run_command",
+      "shell",
+      "shell_command",
+      "exec",
+      "exec_command",
+      "command_execution",
+      "write_stdin",
+    ].includes(lower)
+  ) {
     kind = "run";
   } else if (
     ["grep", "glob", "find", "grep_search", "find_by_name", "codebase_search"].includes(lower)
   ) {
     kind = "search";
-  } else if (["webfetch", "websearch", "search_web", "read_url_content"].includes(lower)) {
+  } else if (["webfetch", "websearch", "web_search", "search_web", "read_url_content"].includes(lower)) {
     kind = "web";
   } else if (["task", "agent", "invoke_subagent", "subagent"].includes(lower)) {
     kind = "agent";
@@ -259,7 +272,9 @@ export function parseAskToolInput(
         ? q.question.trim()
         : typeof q.prompt === "string"
           ? q.prompt.trim()
-          : "";
+          : typeof q.title === "string"
+            ? q.title.trim()
+            : "";
     if (!text) continue;
     const header = typeof q.header === "string" && q.header.trim() ? q.header.trim() : undefined;
     const multi = q.multiSelect === true || q.is_multi_select === true || q.multi === true;

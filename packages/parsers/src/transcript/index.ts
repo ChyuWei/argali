@@ -6,6 +6,7 @@ import type {
 import { encodeClaudeProjectDir, parseClaudeJsonl } from "./claude.js";
 import { encodePiSessionDir, parsePiJsonl } from "./pi.js";
 import { parseAgyJsonl, type ParsedTranscriptResult } from "./agy.js";
+import { parseCodexJsonl } from "./codex.js";
 
 export {
   encodeClaudeProjectDir,
@@ -13,6 +14,7 @@ export {
   encodePiSessionDir,
   parsePiJsonl,
   parseAgyJsonl,
+  parseCodexJsonl,
   type ParsedTranscriptResult,
 };
 
@@ -38,6 +40,8 @@ export function parseTranscriptWithDetails(
     parsed = parsePiJsonl(raw);
   } else if (cli === "agy") {
     parsed = parseAgyJsonl(raw, options.sessionId);
+  } else if (cli === "codex") {
+    parsed = parseCodexJsonl(raw);
   } else {
     parsed = { entries: [], details: {}, activeAsk: null };
   }

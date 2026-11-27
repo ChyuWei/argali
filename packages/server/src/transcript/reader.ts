@@ -19,6 +19,130 @@ import {
 const execFileAsync = promisify(execFile);
 const MAX_READ_BYTES = 16 * 1024 * 1024; // 16 MiB tail cap for marathon sessions
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CODEX_ROLLOUT_RE = /\/sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/;
+
+interface CodexSessionMeta {
+  id?: string;
+  cwd?: string;
+  isSubagent: boolean;
+}
+
+function normalizePathKey(p: string): string {
+  return p.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+async function resolveNormalizedPath(p: string): Promise<string> {
+  try {
+    return normalizePathKey(await fs.realpath(p));
+  } catch {
+    return normalizePathKey(path.resolve(p));
+  }
+}
+
+async function readCodexSessionMeta(filePath: string): Promise<CodexSessionMeta | null> {
+  let fh: fs.FileHandle | null = null;
+  try {
+    fh = await fs.open(filePath, "r");
+    const buf = Buffer.alloc(32 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    if (bytesRead <= 0) return null;
+    const chunk = buf.subarray(0, bytesRead).toString("utf8");
+    const nl = chunk.indexOf("\n");
+    const firstLine = (nl >= 0 ? chunk.slice(0, nl) : chunk).trim();
+    if (!firstLine) return null;
+    const obj = JSON.parse(firstLine) as Record<string, unknown>;
+    if (obj.type !== "session_meta" || !obj.payload || typeof obj.payload !== "object") {
+      return null;
+    }
+    const payload = obj.payload as Record<string, unknown>;
+    const source = payload.source;
+    const isSubagent =
+      Boolean(
+        source && typeof source === "object" && (source as Record<string, unknown>).subagent != null,
+      ) || (typeof source === "string" && source.toLowerCase().includes("subagent"));
+    return {
+      id: typeof payload.id === "string" && payload.id ? payload.id : undefined,
+      cwd: typeof payload.cwd === "string" && payload.cwd ? payload.cwd : undefined,
+      isSubagent,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (fh) await fh.close();
+  }
+}
+
+function findCodexResumeId(argv: string[]): string | undefined {
+  const fromFlag = findArgValue(argv, ["--resume", "-r"]);
+  if (fromFlag && UUID_RE.test(fromFlag)) return fromFlag.toLowerCase();
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "resume" && UUID_RE.test(argv[i + 1]!)) {
+      return argv[i + 1]!.toLowerCase();
+    }
+  }
+  return undefined;
+}
+
+async function listRecentCodexRollouts(
+  sessionsRoot: string,
+  maxDays = 14,
+  maxFiles = 60,
+): Promise<Array<{ filePath: string; mtimeMs: number }>> {
+  const results: Array<{ filePath: string; mtimeMs: number }> = [];
+  let years: string[];
+  try {
+    years = (await fs.readdir(sessionsRoot)).filter((y) => /^\d{4}$/.test(y)).sort().reverse();
+  } catch {
+    return results;
+  }
+
+  let dayDirsVisited = 0;
+  for (const year of years) {
+    if (dayDirsVisited >= maxDays || results.length >= maxFiles) break;
+    const yearDir = path.join(sessionsRoot, year);
+    let months: string[];
+    try {
+      months = (await fs.readdir(yearDir)).filter((m) => /^\d{2}$/.test(m)).sort().reverse();
+    } catch {
+      continue;
+    }
+    for (const month of months) {
+      if (dayDirsVisited >= maxDays || results.length >= maxFiles) break;
+      const monthDir = path.join(yearDir, month);
+      let days: string[];
+      try {
+        days = (await fs.readdir(monthDir)).filter((d) => /^\d{2}$/.test(d)).sort().reverse();
+      } catch {
+        continue;
+      }
+      for (const day of days) {
+        if (dayDirsVisited >= maxDays || results.length >= maxFiles) break;
+        dayDirsVisited++;
+        const dayDir = path.join(monthDir, day);
+        let names: string[];
+        try {
+          names = await fs.readdir(dayDir);
+        } catch {
+          continue;
+        }
+        for (const name of names) {
+          if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
+          const full = path.join(dayDir, name);
+          try {
+            const st = await fs.stat(full);
+            if (!st.isFile() || st.size === 0) continue;
+            results.push({ filePath: full, mtimeMs: st.mtimeMs });
+          } catch {
+            // ignore disappearing files
+          }
+        }
+      }
+    }
+  }
+
+  results.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return results.slice(0, maxFiles);
+}
 
 export interface TranscriptLocateContext {
   address: string;
@@ -376,20 +500,91 @@ function buildMockJsonl(cli: CliHint, cwd: string): string | null {
     ].join("\n");
   }
 
+  if (cli === "codex") {
+    return [
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 210_000).toISOString(),
+        type: "session_meta",
+        payload: { id: "mock-codex-session", cwd, cli_version: "0.167.1" },
+      }),
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 200_000).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "user_message",
+          kind: "plain",
+          message: "检查 mobile bridge websocket 的重连路由改动，并跑一下单测。",
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 180_000).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: {
+            type: "Reasoning",
+            id: "codex-r1",
+            summary_text: ["先应用 ws router 补丁，再执行 git diff --stat 与测试验证。"],
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 170_000).toISOString(),
+        type: "response_item",
+        payload: {
+          type: "custom_tool_call",
+          call_id: "codex_patch_1",
+          name: "apply_patch",
+          input: [
+            "*** Begin Patch",
+            "*** Update File: src/ws/router.ts",
+            "@@",
+            "-const RETRY_MS = 1000;",
+            "+const RETRY_MS = 800;",
+            "+const MAX_RETRY_MS = 8000;",
+            "*** End Patch",
+          ].join("\n"),
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 165_000).toISOString(),
+        type: "response_item",
+        payload: {
+          type: "custom_tool_call_output",
+          call_id: "codex_patch_1",
+          output: "Success. Updated the following files:\nM src/ws/router.ts",
+        },
+      }),
+      JSON.stringify({
+        timestamp: new Date(Date.now() - 150_000).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "agent_message",
+          phase: "final_answer",
+          message: "已完成 `src/ws/router.ts` 补丁，正准备执行 `git diff --stat && pnpm -w test`，需要你确认执行权限。",
+        },
+      }),
+    ].join("\n");
+  }
+
   return null;
 }
 
 /**
  * Strictly read-only JSONL transcript locator & cached incremental reader.
  * Supports Claude Code (~/.claude/projects), Pi (~/.pi/agent/sessions),
- * and Antigravity CLI (~/.gemini/antigravity-cli/presence + brain).
+ * Antigravity CLI (~/.gemini/antigravity-cli/presence + brain),
+ * and Codex CLI (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl).
  * Never creates or modifies any agent config or session file.
  */
 export class TranscriptReader {
   private cache = new Map<string, CachedTranscript>();
+  private nextGen = new Map<string, number>();
+  private committedGen = new Map<string, number>();
   private claudeConfigDir: string;
   private piAgentDir: string;
   private agyDir: string;
+  private codexHome: string;
   private openFilesProvider?: (pids: number[]) => Promise<string[]>;
 
   constructor(
@@ -397,6 +592,7 @@ export class TranscriptReader {
       claudeConfigDir?: string;
       piAgentDir?: string;
       agyDir?: string;
+      codexHome?: string;
       openFilesProvider?: (pids: number[]) => Promise<string[]>;
     } = {},
   ) {
@@ -406,10 +602,14 @@ export class TranscriptReader {
     this.piAgentDir =
       options.piAgentDir ?? process.env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
     this.agyDir = options.agyDir ?? path.join(home, ".gemini", "antigravity-cli");
+    this.codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
     this.openFilesProvider = options.openFilesProvider;
   }
 
   clear(address: string): void {
+    const gen = (this.nextGen.get(address) ?? 0) + 1;
+    this.nextGen.set(address, gen);
+    this.committedGen.set(address, gen);
     this.cache.delete(address);
   }
 
@@ -424,38 +624,95 @@ export class TranscriptReader {
     };
   }
 
+  private emptySnapshot(cli: CliHint): TranscriptSnapshot {
+    return {
+      source: "none",
+      cli,
+      updatedAtMs: Date.now(),
+      totalEntries: 0,
+      hasMore: false,
+      entries: [],
+      activeAsk: null,
+    };
+  }
+
+  private invalidateCache(
+    address: string,
+    cli: CliHint,
+  ): { snapshot: TranscriptSnapshot; changed: boolean } {
+    const hadJsonl = this.cache.get(address)?.snapshot.source === "jsonl";
+    this.cache.delete(address);
+    return {
+      changed: hadJsonl,
+      snapshot: this.emptySnapshot(cli),
+    };
+  }
+
+  async getStepDetailWithSnapshot(
+    ctx: TranscriptLocateContext,
+    stepId: string,
+  ): Promise<{
+    detail: TranscriptStepDetail | null;
+    snapshot: TranscriptSnapshot;
+    changed: boolean;
+    stale: boolean;
+  }> {
+    // Always re-verify the current transcript binding before returning any cached step detail
+    // so an ambiguous, invalidated, or superseded session never leaks stale tool output.
+    const { snapshot, changed, stale } = await this.read(ctx);
+    if (snapshot.source !== "jsonl") {
+      return { detail: null, snapshot, changed, stale };
+    }
+    const cached = this.cache.get(ctx.address);
+    if (!cached || cached.snapshot.source !== "jsonl") {
+      return { detail: null, snapshot: this.emptySnapshot(ctx.cliHint), changed: false, stale: true };
+    }
+    const detail = cached.details[stepId] ?? null;
+    return { detail, snapshot, changed, stale };
+  }
+
   async getStepDetail(
     ctx: TranscriptLocateContext,
     stepId: string,
   ): Promise<TranscriptStepDetail | null> {
-    const cached = this.cache.get(ctx.address);
-    if (cached && stepId in cached.details) {
-      return cached.details[stepId] ?? null;
-    }
-    await this.read(ctx);
-    return this.cache.get(ctx.address)?.details[stepId] ?? null;
+    const { detail } = await this.getStepDetailWithSnapshot(ctx, stepId);
+    return detail;
   }
 
   async read(
     ctx: TranscriptLocateContext,
     limit = 120,
-  ): Promise<{ snapshot: TranscriptSnapshot; changed: boolean }> {
-    // In isolated Mock mode, parse synthetic Claude/Pi JSONL through the REAL parsers
-    // without ever reading the host user's ~/.claude, ~/.pi, or ~/.gemini session files.
+  ): Promise<{ snapshot: TranscriptSnapshot; changed: boolean; stale: boolean }> {
+    const myGen = (this.nextGen.get(ctx.address) ?? 0) + 1;
+    this.nextGen.set(ctx.address, myGen);
+    // A read is stale only if a strictly newer read (or clear()) has already committed.
+    const isStale = () => (this.committedGen.get(ctx.address) ?? 0) >= myGen;
+    const markCommitted = () => {
+      this.committedGen.set(ctx.address, myGen);
+    };
+    const staleResult = (): { snapshot: TranscriptSnapshot; changed: boolean; stale: boolean } => {
+      const cur = this.cache.get(ctx.address);
+      if (cur && cur.snapshot.source === "jsonl") {
+        const sliced =
+          cur.snapshot.entries.length > limit
+            ? {
+                ...cur.snapshot,
+                hasMore: true,
+                entries: cur.snapshot.entries.slice(-limit),
+              }
+            : cur.snapshot;
+        return { snapshot: sliced, changed: false, stale: true };
+      }
+      return { snapshot: this.emptySnapshot(ctx.cliHint), changed: false, stale: true };
+    };
+
+    // In isolated Mock mode, parse synthetic Claude/Pi/Codex JSONL through the REAL parsers
+    // without ever reading the host user's ~/.claude, ~/.pi, ~/.codex, or ~/.gemini session files.
     if (ctx.mode === "mock") {
       const mockRaw = buildMockJsonl(ctx.cliHint, ctx.cwd);
       if (!mockRaw) {
-        return {
-          changed: false,
-          snapshot: {
-            source: "none",
-            cli: ctx.cliHint,
-            updatedAtMs: Date.now(),
-            totalEntries: 0,
-            hasMore: false,
-            entries: [],
-          },
-        };
+        markCommitted();
+        return { ...this.invalidateCache(ctx.address, ctx.cliHint), stale: false };
       }
       const prev = this.cache.get(ctx.address);
       const { snapshot, details } = parseTranscriptWithDetails(ctx.cliHint, mockRaw, {
@@ -464,6 +721,7 @@ export class TranscriptReader {
         updatedAtMs: prev?.mtimeMs ?? Date.now(),
       });
       const changed = !prev || prev.snapshot.totalEntries !== snapshot.totalEntries;
+      markCommitted();
       this.cache.set(ctx.address, {
         filePath: snapshot.filePath!,
         size: mockRaw.length,
@@ -471,37 +729,24 @@ export class TranscriptReader {
         snapshot,
         details,
       });
-      return { snapshot, changed };
+      return { snapshot, changed, stale: false };
     }
 
-    if (ctx.cliHint !== "claude" && ctx.cliHint !== "pi" && ctx.cliHint !== "agy") {
-      return {
-        changed: false,
-        snapshot: {
-          source: "none",
-          cli: ctx.cliHint,
-          updatedAtMs: Date.now(),
-          totalEntries: 0,
-          hasMore: false,
-          entries: [],
-        },
-      };
+    if (
+      ctx.cliHint !== "claude" &&
+      ctx.cliHint !== "pi" &&
+      ctx.cliHint !== "agy" &&
+      ctx.cliHint !== "codex"
+    ) {
+      markCommitted();
+      return { ...this.invalidateCache(ctx.address, ctx.cliHint), stale: false };
     }
 
     const located = await this.locateFile(ctx);
+    if (isStale()) return staleResult();
     if (!located) {
-      this.cache.delete(ctx.address);
-      return {
-        changed: false,
-        snapshot: {
-          source: "none",
-          cli: ctx.cliHint,
-          updatedAtMs: Date.now(),
-          totalEntries: 0,
-          hasMore: false,
-          entries: [],
-        },
-      };
+      markCommitted();
+      return { ...this.invalidateCache(ctx.address, ctx.cliHint), stale: false };
     }
 
     let st;
@@ -509,18 +754,11 @@ export class TranscriptReader {
       st = await fs.stat(located.filePath);
       if (!st.isFile()) throw new Error("Not a regular file");
     } catch {
-      return {
-        changed: false,
-        snapshot: {
-          source: "none",
-          cli: ctx.cliHint,
-          updatedAtMs: Date.now(),
-          totalEntries: 0,
-          hasMore: false,
-          entries: [],
-        },
-      };
+      if (isStale()) return staleResult();
+      markCommitted();
+      return { ...this.invalidateCache(ctx.address, ctx.cliHint), stale: false };
     }
+    if (isStale()) return staleResult();
 
     const prev = this.cache.get(ctx.address);
     if (
@@ -530,6 +768,7 @@ export class TranscriptReader {
       prev.mtimeMs === st.mtimeMs &&
       prev.snapshot.entries.length >= Math.min(limit, prev.snapshot.totalEntries)
     ) {
+      markCommitted();
       const sliced =
         prev.snapshot.entries.length > limit
           ? {
@@ -538,16 +777,21 @@ export class TranscriptReader {
               entries: prev.snapshot.entries.slice(-limit),
             }
           : prev.snapshot;
-      return { snapshot: sliced, changed: false };
+      return { snapshot: sliced, changed: false, stale: false };
     }
 
     const raw = await readTailUtf8(located.filePath, st.size);
+    if (isStale()) return staleResult();
+
     const { snapshot, details } = parseTranscriptWithDetails(ctx.cliHint, raw, {
       limit,
       filePath: located.filePath,
       sessionId: located.sessionId,
       updatedAtMs: Math.round(st.mtimeMs),
     });
+    if (isStale()) return staleResult();
+
+    markCommitted();
     this.cache.set(ctx.address, {
       filePath: located.filePath,
       size: st.size,
@@ -555,7 +799,7 @@ export class TranscriptReader {
       snapshot,
       details,
     });
-    return { snapshot, changed: true };
+    return { snapshot, changed: true, stale: false };
   }
 
   private async locateFile(
@@ -686,6 +930,101 @@ export class TranscriptReader {
           return null;
         }
       }
+    }
+
+    if (ctx.cliHint === "codex") {
+      const sessionsRoot = path.join(this.codexHome, "sessions");
+      const normalizedRoot = normalizePathKey(sessionsRoot);
+      const realRoot = await resolveNormalizedPath(sessionsRoot);
+      const resumeId = findCodexResumeId(combinedArgv);
+      const matchesExplicitId = (filePath: string, metaId?: string): boolean => {
+        if (!resumeId) return true;
+        return (
+          metaId?.toLowerCase() === resumeId ||
+          path.basename(filePath).toLowerCase().includes(resumeId)
+        );
+      };
+
+      // 1. Inspect files held open by Codex or its descendant processes,
+      // excluding subagent rollouts via first-line session_meta.source.
+      const pids = new Set<number>();
+      if (candidatePid) {
+        for (const p of await listDescendantPids(candidatePid)) pids.add(p);
+      }
+      if (ctx.pid && ctx.pid !== candidatePid) {
+        for (const p of await listDescendantPids(ctx.pid)) pids.add(p);
+      }
+
+      if (pids.size > 0) {
+        const openFiles = this.openFilesProvider
+          ? await this.openFilesProvider([...pids])
+          : await listOpenFilesForPids([...pids]);
+        const seen = new Set<string>();
+        const rootCandidates: Array<{ filePath: string; sessionId?: string }> = [];
+
+        for (const rawFile of openFiles) {
+          const norm = normalizePathKey(rawFile);
+          if (!CODEX_ROLLOUT_RE.test(norm)) continue;
+          const underRoot =
+            norm.startsWith(`${normalizedRoot}/`) ||
+            norm.startsWith(`${realRoot}/`) ||
+            norm.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`) ||
+            norm.toLowerCase().startsWith(`${realRoot.toLowerCase()}/`);
+          if (!underRoot || seen.has(norm)) continue;
+          seen.add(norm);
+
+          try {
+            const st = await fs.stat(rawFile);
+            if (!st.isFile()) continue;
+            const meta = await readCodexSessionMeta(rawFile);
+            if (!meta || meta.isSubagent) continue;
+            rootCandidates.push({
+              filePath: rawFile,
+              sessionId: meta.id,
+            });
+          } catch {
+            // ignore inaccessible/vanished files
+          }
+        }
+
+        if (rootCandidates.length > 0) {
+          if (resumeId) {
+            const matched = rootCandidates.filter((c) => matchesExplicitId(c.filePath, c.sessionId));
+            // Explicit resumeId must govern all held fds; any conflict or ambiguity rejects and keeps VT.
+            if (matched.length === 1) {
+              return { filePath: matched[0]!.filePath, sessionId: matched[0]!.sessionId };
+            }
+            return null;
+          }
+          // Without explicit resumeId, only a single unambiguous held root rollout proves ownership.
+          if (rootCandidates.length === 1) {
+            return {
+              filePath: rootCandidates[0]!.filePath,
+              sessionId: rootCandidates[0]!.sessionId,
+            };
+          }
+          return null;
+        }
+      }
+
+      // 2. When no rollout is held open by the process tree, only an explicit resumeId
+      // matching a unique non-subagent rollout on disk is accepted. Never guess by cwd/mtime.
+      if (resumeId) {
+        const recent = await listRecentCodexRollouts(sessionsRoot, 60, 400);
+        const diskMatches: Array<{ filePath: string; sessionId?: string }> = [];
+        for (const item of recent) {
+          const meta = await readCodexSessionMeta(item.filePath);
+          if (!meta || meta.isSubagent) continue;
+          if (matchesExplicitId(item.filePath, meta.id)) {
+            diskMatches.push({ filePath: item.filePath, sessionId: meta.id ?? resumeId });
+          }
+        }
+        if (diskMatches.length === 1) {
+          return diskMatches[0]!;
+        }
+      }
+
+      return null;
     }
 
     return null;

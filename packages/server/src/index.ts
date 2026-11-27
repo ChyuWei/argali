@@ -16,7 +16,7 @@ const HOST = process.env.HOST ?? "0.0.0.0";
 const FIXED_COLS = Number(process.env.FIXED_COLS ?? 200);
 const FIXED_ROWS = Number(process.env.FIXED_ROWS ?? 120);
 const EXPLICIT_SOCKET = process.env.HC_SOCKET?.trim() || "";
-const SUPPORTED_CLIS: CliHint[] = (process.env.SUPPORTED_CLIS ?? "claude,pi,agy")
+const SUPPORTED_CLIS: CliHint[] = (process.env.SUPPORTED_CLIS ?? "claude,pi,agy,codex")
   .split(",")
   .map((s) => s.trim())
   .filter(
@@ -100,7 +100,7 @@ export async function startServer() {
     fixedCols: FIXED_COLS,
     fixedRows: FIXED_ROWS,
     fixtureDir: FIXTURE_DIR,
-    supportedClis: SUPPORTED_CLIS.length > 0 ? SUPPORTED_CLIS : ["claude", "pi", "agy"],
+    supportedClis: SUPPORTED_CLIS.length > 0 ? SUPPORTED_CLIS : ["claude", "pi", "agy", "codex"],
   });
 
   await manager.start();

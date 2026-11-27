@@ -19,6 +19,11 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
+function transcriptIdentity(t?: TranscriptSnapshot | null): string {
+  if (!t || t.source !== "jsonl") return "none";
+  return `${t.cli}|${t.sessionId ?? ""}|${t.filePath ?? ""}`;
+}
+
 export type VtChunkListener = (address: string, bytes: Uint8Array, reset?: boolean) => void;
 
 export interface SpawnTerminalParams {
@@ -39,6 +44,7 @@ export function useLensClient() {
   const [connectionState, setConnectionState] = useState<"connecting" | "open" | "reconnecting">(
     "connecting",
   );
+  const [helloCount, setHelloCount] = useState(0);
   const [terminals, setTerminals] = useState<Record<string, TerminalSnapshot>>({});
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptSnapshot>>({});
   const [busy, setBusy] = useState(false);
@@ -46,6 +52,44 @@ export function useLensClient() {
   const vtHistoryRef = useRef<Map<string, Uint8Array[]>>(new Map());
   const vtListenersRef = useRef<Set<VtChunkListener>>(new Set());
   const stepDetailCacheRef = useRef<Map<string, TranscriptStepDetail>>(new Map());
+  const transcriptIdentityRef = useRef<Map<string, string>>(new Map());
+  const transcriptBindingGenRef = useRef<Map<string, number>>(new Map());
+  const transcriptFetchSeqRef = useRef<Map<string, number>>(new Map());
+
+  const bumpBindingGen = useCallback((address: string): number => {
+    const next = (transcriptBindingGenRef.current.get(address) ?? 0) + 1;
+    transcriptBindingGenRef.current.set(address, next);
+    return next;
+  }, []);
+
+  const bumpFetchSeq = useCallback((address: string): number => {
+    const next = (transcriptFetchSeqRef.current.get(address) ?? 0) + 1;
+    transcriptFetchSeqRef.current.set(address, next);
+    return next;
+  }, []);
+
+  const clearStepDetailsForAddress = useCallback((address: string) => {
+    const prefix = `${address}:`;
+    for (const key of stepDetailCacheRef.current.keys()) {
+      if (key.startsWith(prefix)) {
+        stepDetailCacheRef.current.delete(key);
+      }
+    }
+  }, []);
+
+  const applyTranscript = useCallback(
+    (address: string, next: TranscriptSnapshot) => {
+      const nextId = transcriptIdentity(next);
+      const prevId = transcriptIdentityRef.current.get(address) ?? "none";
+      if (nextId !== prevId) {
+        clearStepDetailsForAddress(address);
+        transcriptIdentityRef.current.set(address, nextId);
+        bumpBindingGen(address);
+      }
+      setTranscripts((prev) => ({ ...prev, [address]: next }));
+    },
+    [bumpBindingGen, clearStepDetailsForAddress],
+  );
 
   const subscribeVt = useCallback((listener: VtChunkListener) => {
     vtListenersRef.current.add(listener);
@@ -97,7 +141,22 @@ export function useLensClient() {
           for (const t of msg.terminals) {
             map[t.address] = t;
           }
+          // Invalidate any pre-reconnect in-flight GET /transcript requests across all addresses.
+          const knownAddrs = new Set<string>([
+            ...transcriptIdentityRef.current.keys(),
+            ...transcriptFetchSeqRef.current.keys(),
+            ...Object.keys(map),
+          ]);
+          for (const addr of knownAddrs) {
+            bumpFetchSeq(addr);
+            if (!(addr in map)) {
+              clearStepDetailsForAddress(addr);
+              transcriptIdentityRef.current.delete(addr);
+              bumpBindingGen(addr);
+            }
+          }
           setTerminals(map);
+          setHelloCount((c) => c + 1);
         } else if (msg.type === "terminal_update") {
           setTerminals((prev) => ({
             ...prev,
@@ -105,6 +164,10 @@ export function useLensClient() {
           }));
         } else if (msg.type === "terminal_removed") {
           vtHistoryRef.current.delete(msg.address);
+          clearStepDetailsForAddress(msg.address);
+          transcriptIdentityRef.current.delete(msg.address);
+          bumpBindingGen(msg.address);
+          bumpFetchSeq(msg.address);
           setTerminals((prev) => {
             const next = { ...prev };
             delete next[msg.address];
@@ -117,10 +180,7 @@ export function useLensClient() {
             return next;
           });
         } else if (msg.type === "transcript_update") {
-          setTranscripts((prev) => ({
-            ...prev,
-            [msg.address]: msg.transcript,
-          }));
+          applyTranscript(msg.address, msg.transcript);
         } else if (msg.type === "vt_chunk") {
           const bytes = base64ToBytes(msg.dataBase64);
           const list = msg.reset ? [] : (vtHistoryRef.current.get(msg.address) ?? []);
@@ -204,27 +264,40 @@ export function useLensClient() {
 
   const fetchTranscript = useCallback(
     async (address: string, limit = 120): Promise<TranscriptSnapshot | null> => {
+      const startGen = transcriptBindingGenRef.current.get(address) ?? 0;
+      const startSeq = bumpFetchSeq(address);
       try {
         const res = await fetch(
           `/api/terminals/${encodeURIComponent(address)}/transcript?limit=${limit}`,
         );
         if (!res.ok) return null;
         const data = (await res.json()) as { transcript?: TranscriptSnapshot };
-        if (data.transcript) {
-          setTranscripts((prev) => ({ ...prev, [address]: data.transcript! }));
-          return data.transcript;
+        if (!data.transcript) return null;
+        // Reject stale HTTP response if binding generation changed (B->none, A->none->A,
+        // or terminal removed) or a newer fetch/reconnect superseded this request.
+        if (
+          (transcriptBindingGenRef.current.get(address) ?? 0) !== startGen ||
+          (transcriptFetchSeqRef.current.get(address) ?? 0) !== startSeq
+        ) {
+          return null;
         }
-        return null;
+        applyTranscript(address, data.transcript);
+        return data.transcript;
       } catch {
         return null;
       }
     },
-    [],
+    [applyTranscript, bumpFetchSeq],
   );
 
   const fetchStepDetail = useCallback(
     async (address: string, stepId: string): Promise<TranscriptStepDetail | null> => {
-      const cacheKey = `${address}:${stepId}`;
+      const startIdentity = transcriptIdentityRef.current.get(address) ?? "none";
+      const startGen = transcriptBindingGenRef.current.get(address) ?? 0;
+      if (startIdentity === "none") {
+        return null;
+      }
+      const cacheKey = `${address}:${startGen}:${stepId}`;
       const cached = stepDetailCacheRef.current.get(cacheKey);
       if (cached && cached.status !== "running") {
         return cached;
@@ -233,13 +306,21 @@ export function useLensClient() {
         const res = await fetch(
           `/api/terminals/${encodeURIComponent(address)}/transcript/detail?stepId=${encodeURIComponent(stepId)}`,
         );
-        if (!res.ok) return null;
-        const data = (await res.json()) as { detail?: TranscriptStepDetail };
-        if (data.detail) {
-          stepDetailCacheRef.current.set(cacheKey, data.detail);
-          return data.detail;
+        if (!res.ok) {
+          stepDetailCacheRef.current.delete(cacheKey);
+          return null;
         }
-        return null;
+        const data = (await res.json()) as { detail?: TranscriptStepDetail };
+        if (!data.detail) return null;
+        // Discard stale responses if binding generation changed while in flight (covers A->none, A->B, A->none->A).
+        if (
+          (transcriptBindingGenRef.current.get(address) ?? 0) !== startGen ||
+          (transcriptIdentityRef.current.get(address) ?? "none") !== startIdentity
+        ) {
+          return null;
+        }
+        stepDetailCacheRef.current.set(cacheKey, data.detail);
+        return data.detail;
       } catch {
         return null;
       }
@@ -302,6 +383,7 @@ export function useLensClient() {
     mode,
     fixedSize,
     connectionState,
+    helloCount,
     terminals,
     transcripts,
     terminalList,

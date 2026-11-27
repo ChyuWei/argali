@@ -356,7 +356,10 @@ export function TerminalViewport({
           <div className="reader-surface" ref={readerRef} onScroll={handleReaderScroll}>
             <div className="reader-column">
               {hasJsonlTranscript && transcript ? (
-                <div className="transcript-stream">
+                <div
+                  key={`${transcript.cli}:${transcript.sessionId ?? ""}:${transcript.filePath ?? ""}`}
+                  className="transcript-stream"
+                >
                   {transcript.hasMore && onLoadMoreTranscript && (
                     <button className="load-more-btn" onClick={onLoadMoreTranscript}>
                       加载更早对话（已显示 {transcript.entries.length} / {transcript.totalEntries} 条）
