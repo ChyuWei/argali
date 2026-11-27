@@ -36,7 +36,7 @@
   --state-trust-soft: rgba(192, 132, 252, 0.14);
 
   --col-max: 760px;
-  --header-h: 52px;
+  --header-h: 56px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
@@ -138,8 +138,8 @@ button:disabled {
 .drawer-toggle-btn {
   position: relative;
   flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
@@ -256,17 +256,18 @@ button:disabled {
 
 .mode-switch {
   display: inline-flex;
-  padding: 3px;
-  border-radius: 10px;
+  padding: 2px;
+  border-radius: 11px;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
 }
 
 .mode-switch-btn {
-  height: 28px;
+  height: 40px;
+  min-width: 46px;
   padding: 0 11px;
-  border-radius: 7px;
-  font-size: 12.5px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
   transition: background 0.15s, color 0.15s;
@@ -278,13 +279,13 @@ button:disabled {
 }
 
 .more-icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 19px;
   color: var(--text-body);
   transition: background 0.15s;
 }
@@ -1363,10 +1364,10 @@ button:disabled {
 
 /* Tactile Prompt Card (Choice / Confirm) */
 .prompt-card {
-  max-height: 58dvh;
+  max-height: 48dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 14px 16px 16px;
+  padding: 13px 15px 14px;
   border-radius: 18px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
@@ -1374,11 +1375,17 @@ button:disabled {
 }
 
 .prompt-head {
+  position: sticky;
+  top: -13px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin: -13px -15px 8px;
+  padding: 10px 15px 8px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .prompt-status-label {
@@ -1403,9 +1410,11 @@ button:disabled {
 }
 
 .ghost-text-btn {
-  padding: 4px 8px;
-  border-radius: 7px;
-  font-size: 12px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -2125,6 +2134,61 @@ button:disabled {
   background: rgba(127, 29, 29, 0.96);
   border-color: rgba(251, 113, 133, 0.45);
   color: #fecdd3;
+}
+
+/* Compact adjustments for ultra-narrow or short mobile viewports (e.g. 320x568) */
+@media (max-width: 360px) {
+  .top-header {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .header-left {
+    gap: 4px;
+  }
+
+  .header-right {
+    gap: 4px;
+  }
+
+  .mode-switch-btn {
+    min-width: 42px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 640px) {
+  .prompt-card {
+    max-height: 46dvh;
+    padding: 10px 12px 12px;
+  }
+
+  .prompt-head {
+    top: -10px;
+    margin: -10px -12px 6px;
+    padding: 7px 12px 6px;
+  }
+
+  .prompt-question {
+    font-size: 14px;
+    margin-bottom: 8px;
+  }
+
+  .prompt-context-box {
+    max-height: 84px;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+  }
+
+  .prompt-options {
+    gap: 6px;
+  }
+
+  .option-row {
+    min-height: 42px;
+    padding: 8px 10px;
+  }
 }
 
 /* ==================== Desktop Responsive (>= 840px) ==================== */

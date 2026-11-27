@@ -152,6 +152,42 @@ function ToolGroup({
   );
 }
 
+const XTERM_FOLLOW_TOLERANCE_PX = 48;
+
+/**
+ * Computes the outer xterm host scrollTop that keeps the lowest row with actual
+ * content (or cursor row) visible, without blindly jumping into trailing empty
+ * rows of a large fixed-size PTY (e.g. 200x120 where content sits on rows 0..10).
+ */
+function computeXtermActiveTargetScrollTop(term: Terminal, host: HTMLDivElement): number {
+  const buf = term.buffer.active;
+  let lastContentRow = -1;
+  for (let r = term.rows - 1; r >= 0; r--) {
+    const line = buf.getLine(buf.baseY + r);
+    if (line && line.translateToString(true).trim().length > 0) {
+      lastContentRow = r;
+      break;
+    }
+  }
+  const targetRow =
+    lastContentRow >= 0 ? Math.max(lastContentRow, Math.min(buf.cursorY, lastContentRow + 2)) : 0;
+
+  const rowsEl = host.querySelector(".xterm-rows") as HTMLElement | null;
+  const rowHeight =
+    rowsEl && term.rows > 0
+      ? rowsEl.getBoundingClientRect().height / term.rows
+      : 17;
+  const hostStyle = window.getComputedStyle(host);
+  const padTop = Number.parseFloat(hostStyle.paddingTop) || 0;
+  const padBottom = Number.parseFloat(hostStyle.paddingBottom) || 0;
+
+  const contentBottomPx = padTop + (targetRow + 2) * rowHeight + padBottom;
+  const maxScrollTop = Math.max(0, host.scrollHeight - host.clientHeight);
+  return contentBottomPx <= host.clientHeight
+    ? 0
+    : Math.min(maxScrollTop, Math.max(0, Math.round(contentBottomPx - host.clientHeight)));
+}
+
 export function TerminalViewport({
   terminal,
   transcript,
@@ -170,10 +206,15 @@ export function TerminalViewport({
   const readerRef = useRef<HTMLDivElement | null>(null);
   const activeAddrRef = useRef(terminal.address);
   const stickBottomRef = useRef(true);
+  const xtermStickRef = useRef(true);
+  const xtermAutoScrollingRef = useRef(false);
+  const xtermAutoScrollTokenRef = useRef(0);
+  const xtermLastScrollTopRef = useRef(0);
 
   useEffect(() => {
     activeAddrRef.current = terminal.address;
     stickBottomRef.current = true;
+    xtermStickRef.current = true;
   }, [terminal.address]);
 
   const activeCols = terminal.cols > 0 ? terminal.cols : fixedSize.cols;
@@ -181,6 +222,24 @@ export function TerminalViewport({
 
   const effectiveMode: ViewMode =
     terminal.interaction.kind === "terminal_only" ? "terminal" : viewMode;
+
+  const syncXtermScroll = () => {
+    const term = xtermRef.current;
+    const host = xtermHostRef.current;
+    if (!term || !host) return;
+    term.scrollToBottom();
+    if (host.clientHeight <= 0) return;
+    const token = ++xtermAutoScrollTokenRef.current;
+    xtermAutoScrollingRef.current = true;
+    const desiredTop = computeXtermActiveTargetScrollTop(term, host);
+    host.scrollTop = desiredTop;
+    xtermLastScrollTopRef.current = host.scrollTop;
+    window.requestAnimationFrame(() => {
+      if (xtermAutoScrollTokenRef.current === token) {
+        xtermAutoScrollingRef.current = false;
+      }
+    });
+  };
 
   // Mount xterm.js once, then dynamically match each terminal's actual PTY dimensions
   // (never sends resize back to herdr-core; purely reflects the real cols x rows).
@@ -215,16 +274,14 @@ export function TerminalViewport({
   useEffect(() => {
     const term = xtermRef.current;
     if (!term) return;
+    xtermStickRef.current = true;
     if (term.cols !== activeCols || term.rows !== activeRows) {
       term.resize(activeCols, activeRows);
     }
     term.reset();
     const chunks = getVtHistory(terminal.address);
     const flushScroll = () => {
-      term.scrollToBottom();
-      if (xtermHostRef.current) {
-        xtermHostRef.current.scrollTop = xtermHostRef.current.scrollHeight;
-      }
+      syncXtermScroll();
     };
     if (chunks.length === 0) {
       flushScroll();
@@ -245,13 +302,34 @@ export function TerminalViewport({
       if (addr !== activeAddrRef.current || !xtermRef.current) return;
       if (reset) xtermRef.current.reset();
       xtermRef.current.write(bytes, () => {
-        xtermRef.current?.scrollToBottom();
-        if (xtermHostRef.current) {
-          xtermHostRef.current.scrollTop = xtermHostRef.current.scrollHeight;
+        if (xtermStickRef.current) {
+          syncXtermScroll();
         }
       });
     });
   }, [subscribeVt]);
+
+  const handleXtermScroll = () => {
+    const host = xtermHostRef.current;
+    const term = xtermRef.current;
+    if (!host || !term || host.clientHeight <= 0) return;
+
+    const curTop = host.scrollTop;
+    const prevTop = xtermLastScrollTopRef.current;
+    xtermLastScrollTopRef.current = curTop;
+
+    if (xtermAutoScrollingRef.current) return;
+
+    // Pure horizontal pan (scrollLeft changed, scrollTop unchanged): preserve vertical auto-follow.
+    if (Math.abs(curTop - prevTop) < 1) return;
+
+    const targetTop = computeXtermActiveTargetScrollTop(term, host);
+    const maxScrollTop = Math.max(0, host.scrollHeight - host.clientHeight);
+    const nearFollowTarget = Math.abs(curTop - targetTop) <= XTERM_FOLLOW_TOLERANCE_PX;
+    const scrolledToBottom =
+      curTop >= targetTop && maxScrollTop - curTop <= XTERM_FOLLOW_TOLERANCE_PX;
+    xtermStickRef.current = nearFollowTarget || scrolledToBottom;
+  };
 
   const hasJsonlTranscript =
     Boolean(transcript && transcript.source === "jsonl" && transcript.entries.length > 0);
@@ -270,12 +348,6 @@ export function TerminalViewport({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickBottomRef.current = distanceFromBottom < 72;
   };
-
-  const shouldShowKeybar =
-    showKeybar ||
-    effectiveMode === "terminal" ||
-    terminal.interaction.kind === "terminal_only" ||
-    terminal.interaction.kind === "fallback";
 
   return (
     <section className="viewport-section">
@@ -346,10 +418,11 @@ export function TerminalViewport({
         <div
           className={`xterm-surface ${effectiveMode === "terminal" ? "visible" : "hidden"}`}
           ref={xtermHostRef}
+          onScroll={handleXtermScroll}
         />
       </div>
 
-      {shouldShowKeybar && (
+      {showKeybar && (
         <div className="keybar-wrap">
           <div className="keybar" role="toolbar" aria-label="终端快捷键">
             {VIRTUAL_KEYS.map((vk) => (

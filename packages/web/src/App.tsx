@@ -51,9 +51,10 @@ export function App() {
   } = useLensClient();
 
   const [selectedAddress, setSelectedAddress] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [transcriptLimits, setTranscriptLimits] = useState<Record<string, number>>({});
   const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
-  const [showKeybar, setShowKeybar] = useState(false);
+  const [keybarOverride, setKeybarOverride] = useState<boolean | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
@@ -165,11 +166,62 @@ export function App() {
 
   const handleSelectSession = useCallback((address: string) => {
     setSelectedAddress(address);
+    setKeybarOverride(null);
     setRosterOpen(false);
+  }, []);
+
+  const handleViewModeChange = useCallback((nextMode: ViewMode) => {
+    setViewMode(nextMode);
+    setKeybarOverride(null);
   }, []);
 
   const effectiveMode: ViewMode =
     active?.interaction.kind === "terminal_only" ? "terminal" : viewMode;
+
+  const hasOpenPromptCard =
+    active?.interaction.kind === "choice" || active?.interaction.kind === "confirm";
+
+  // Single source of truth for virtual keybar visibility across viewport, More menu, and composer.
+  const defaultKeybarVisible =
+    Boolean(active) &&
+    !hasOpenPromptCard &&
+    (effectiveMode === "terminal" ||
+      active?.interaction.kind === "terminal_only" ||
+      active?.interaction.kind === "fallback");
+
+  const keybarVisible = keybarOverride !== null ? keybarOverride : defaultKeybarVisible;
+
+  const handleToggleKeybar = useCallback(() => {
+    setKeybarOverride(!keybarVisible);
+  }, [keybarVisible]);
+
+  const activeDraft = active ? (drafts[active.address] ?? "") : "";
+  const handleActiveDraftChange = useCallback(
+    (nextDraft: string) => {
+      if (!active) return;
+      const addr = active.address;
+      setDrafts((prev) => {
+        if (nextDraft === "") {
+          if (!(addr in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[addr];
+          return copy;
+        }
+        return { ...prev, [addr]: nextDraft };
+      });
+    },
+    [active],
+  );
+
+  // Only clear a session's draft if it still equals the exact draft that was submitted.
+  const handleClearSubmittedDraft = useCallback((address: string, submittedDraft: string) => {
+    setDrafts((prev) => {
+      if (prev[address] !== submittedDraft) return prev;
+      const copy = { ...prev };
+      delete copy[address];
+      return copy;
+    });
+  }, []);
 
   return (
     <div className="lens-shell">
@@ -239,7 +291,7 @@ export function App() {
                   role="tab"
                   aria-selected={effectiveMode === "reader"}
                   className={`mode-switch-btn ${effectiveMode === "reader" ? "is-active" : ""}`}
-                  onClick={() => setViewMode("reader")}
+                  onClick={() => handleViewModeChange("reader")}
                 >
                   阅读
                 </button>
@@ -247,7 +299,7 @@ export function App() {
                   role="tab"
                   aria-selected={effectiveMode === "terminal"}
                   className={`mode-switch-btn ${effectiveMode === "terminal" ? "is-active" : ""}`}
-                  onClick={() => setViewMode("terminal")}
+                  onClick={() => handleViewModeChange("terminal")}
                 >
                   终端
                 </button>
@@ -272,7 +324,7 @@ export function App() {
                 transcript={transcripts[active.address]}
                 fixedSize={fixedSize}
                 viewMode={viewMode}
-                showKeybar={showKeybar}
+                showKeybar={keybarVisible}
                 busy={busy}
                 subscribeVt={subscribeVt}
                 getVtHistory={getVtHistory}
@@ -289,9 +341,12 @@ export function App() {
                 key={active.address}
                 terminal={active}
                 activeAsk={transcripts[active.address]?.activeAsk}
+                draft={activeDraft}
+                onDraftChange={handleActiveDraftChange}
+                onClearSubmittedDraft={handleClearSubmittedDraft}
                 busy={busy}
-                showKeybar={showKeybar}
-                onToggleKeybar={() => setShowKeybar((v) => !v)}
+                showKeybar={keybarVisible}
+                onToggleKeybar={handleToggleKeybar}
                 onAction={handleAction}
               />
             </>
@@ -335,9 +390,9 @@ export function App() {
         open={moreOpen}
         onClose={() => setMoreOpen(false)}
         terminal={active}
-        showKeybar={showKeybar}
+        showKeybar={keybarVisible}
         busy={busy}
-        onToggleKeybar={() => setShowKeybar((v) => !v)}
+        onToggleKeybar={handleToggleKeybar}
         onOpenDrawer={setDrawerTab}
         onAction={handleAction}
         onKill={active ? handleKill : undefined}

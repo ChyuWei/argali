@@ -4,6 +4,9 @@ import type { ActionRequest, TerminalSnapshot, TranscriptAsk } from "@argali/pro
 interface InteractionDockProps {
   terminal: TerminalSnapshot;
   activeAsk?: TranscriptAsk | null;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onClearSubmittedDraft: (address: string, submittedDraft: string) => void;
   busy: boolean;
   showKeybar: boolean;
   onToggleKeybar: () => void;
@@ -13,12 +16,14 @@ interface InteractionDockProps {
 export function InteractionDock({
   terminal,
   activeAsk,
+  draft,
+  onDraftChange,
+  onClearSubmittedDraft,
   busy,
   showKeybar,
   onToggleKeybar,
   onAction,
 }: InteractionDockProps) {
-  const [draft, setDraft] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -34,8 +39,10 @@ export function InteractionDock({
 
   const submitText = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const text = draft.trim();
+    const submittedDraft = draft;
+    const text = submittedDraft.trim();
     if (!text || busy) return;
+    const targetAddress = terminal.address;
     const ok = await onAction({
       type: "send_text",
       text,
@@ -43,7 +50,7 @@ export function InteractionDock({
         interaction.kind === "text_input" ? interaction.snapshotHash : undefined,
       force: interaction.kind === "terminal_only",
     });
-    if (ok) setDraft("");
+    if (ok) onClearSubmittedDraft(targetAddress, submittedDraft);
   };
 
   // Terminal-only mode: NO extracted cards or popups, just raw command input pill.
@@ -55,7 +62,7 @@ export function InteractionDock({
             <input
               className="composer-inline-input"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => onDraftChange(e.target.value)}
               placeholder={`向 ${interaction.foreground?.name ?? terminal.cliHint} 发送整行命令…`}
               autoComplete="off"
               autoCorrect="off"
@@ -89,6 +96,10 @@ export function InteractionDock({
 
     const matchingAskQ =
       intent === "question" && activeAsk?.questions.length ? activeAsk.questions[0] : undefined;
+    const displayTitle = matchingAskQ?.text ?? interaction.title ?? "";
+    const extraContextLines = interaction.contextLines.filter(
+      (line) => line.trim().length > 0 && line.trim() !== displayTitle.trim(),
+    );
 
     return (
       <div className="dock-container" aria-live="polite">
@@ -100,7 +111,7 @@ export function InteractionDock({
             >
               <span className="pulse-dot" />
               <span className="prompt-pill-text">
-                {matchingAskQ?.text ?? interaction.title ?? intentLabel} · {interaction.options.length} 项
+                {displayTitle || intentLabel} · {interaction.options.length} 项
               </span>
               <span className="prompt-pill-action">展开</span>
             </button>
@@ -121,14 +132,10 @@ export function InteractionDock({
                 </button>
               </div>
 
-              {(matchingAskQ?.text || interaction.title) && (
-                <div className="prompt-question">{matchingAskQ?.text ?? interaction.title}</div>
-              )}
+              {displayTitle && <div className="prompt-question">{displayTitle}</div>}
 
-              {interaction.contextLines.length > 0 && !matchingAskQ && (
-                <div className="prompt-context-box">
-                  {interaction.contextLines.join("\n")}
-                </div>
+              {extraContextLines.length > 0 && !matchingAskQ && (
+                <div className="prompt-context-box">{extraContextLines.join("\n")}</div>
               )}
 
               <div className="prompt-options">
@@ -308,7 +315,7 @@ export function InteractionDock({
             className="composer-textarea"
             rows={1}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
