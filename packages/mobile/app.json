@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Argali",
+    "slug": "argali-mobile",
+    "version": "0.1.0",
+    "userInterfaceStyle": "dark",
+    "experiments": { "autolinkingModuleResolution": true },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "io.github.chyuwei.argali",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Argali 在本地网络上连接你的会话服务。",
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }
+      }
+    },
+    "android": {
+      "package": "io.github.chyuwei.argali",
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]]
+  }
+}

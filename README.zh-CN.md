@@ -29,7 +29,8 @@
 │   ├── protocol/                 # @argali/protocol：前后端共享协议类型
 │   ├── parsers/                  # @argali/parsers：纯函数零 IO 解析包（VT 适配器 + JSONL 解析器）
 │   ├── server/                   # @argali/server：herdr-core Framed 客户端、VT/JSONL 服务、HTTP/WS、Mock Core
-│   └── web/                      # @argali/web：Mobile-First H5 / PWA 前端（纯渲染）
+│   ├── web/                      # @argali/web：Mobile-First H5 / PWA 前端
+│   └── mobile/                   # @argali/mobile：iOS 和 Android 的 React Native 客户端
 └── .github/workflows/ci.yml      # 单测 + 真实 Claude Code / Pi 回归 CI
 ```
 
@@ -38,7 +39,7 @@
 ## 3. 快速开始
 
 ```sh
-# 安装依赖 & 构建全部 4 个包
+# 安装依赖并构建服务端和 H5 前端
 npm install
 npm run build
 
@@ -55,6 +56,8 @@ npm run test:pi-ci
 ```sh
 npm start
 ```
+
+React Native 客户端的运行方式见[移动端说明](packages/mobile/README.md)。
 
 连接你的真实 `herdr-core` 实例（只读观察，不干扰现有会话）：
 

@@ -1,5 +1,8 @@
 node_modules/
 dist/
+packages/mobile/.expo/
+packages/mobile/android/
+packages/mobile/ios/
 herdr-core/
 fixtures/captured/
 fixtures/claude-ci/

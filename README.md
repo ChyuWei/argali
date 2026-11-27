@@ -29,7 +29,8 @@ Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no i
 │   ├── protocol/                 # @argali/protocol: shared TypeScript protocol types
 │   ├── parsers/                  # @argali/parsers: zero-IO VT adapters & JSONL transcript parsers
 │   ├── server/                   # @argali/server: herdr-core framed client, VT/JSONL services, HTTP/WS, mock core
-│   └── web/                      # @argali/web: mobile-first H5 / PWA frontend (pure renderer)
+│   ├── web/                      # @argali/web: mobile-first H5 / PWA frontend
+│   └── mobile/                   # @argali/mobile: React Native frontend for iOS and Android
 └── .github/workflows/ci.yml      # Unit, E2E, and isolated real Claude Code / Pi CI suites
 ```
 
@@ -38,7 +39,7 @@ Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no i
 ## Quick Start
 
 ```sh
-# Install dependencies and build all 4 workspace packages
+# Install dependencies and build the server and H5 frontend
 npm install
 npm run build
 
@@ -55,6 +56,8 @@ Start the server (runs in isolated Mock mode by default, serving HTTP API, WebSo
 ```sh
 npm start
 ```
+
+For the React Native client, see the [mobile setup guide](packages/mobile/README.md).
 
 Connect to a real `herdr-core` instance in read-only observe mode:
 
