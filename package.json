@@ -15,6 +15,7 @@
     "build": "npm -w @argali/protocol run build && npm -w @argali/parsers run build && npm -w @argali/server run build && npm -w @argali/web run build",
     "test": "npm -w @argali/server run test",
     "test:claude-ci": "RUN_CLAUDE_CI=1 npm -w @argali/server run test -- test/claude-real.integration.test.ts",
-    "test:pi-ci": "RUN_PI_CI=1 npm -w @argali/server run test -- test/pi-real.integration.test.ts"
+    "test:pi-ci": "RUN_PI_CI=1 npm -w @argali/server run test -- test/pi-real.integration.test.ts",
+    "test:codex-ci": "RUN_CODEX_CI=1 npm -w @argali/server run test -- test/codex-real.integration.test.ts"
   }
 }

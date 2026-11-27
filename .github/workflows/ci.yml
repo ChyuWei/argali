@@ -33,12 +33,14 @@ jobs:
           cache: npm
       - run: npm install
       - run: npm run build
-      - name: Install latest Claude Code & Pi CLI
-        run: npm install -g @anthropic-ai/claude-code @earendil-works/pi-coding-agent
-      - name: Run real Claude Code integration suite against Dummy Anthropic Provider
+      - name: Install latest Claude Code, Pi & Codex CLIs
+        run: npm install -g @anthropic-ai/claude-code @earendil-works/pi-coding-agent @openai/codex
+      - name: Run real Claude Code integration suite against Dummy LLM Provider
         run: npm run test:claude-ci
-      - name: Run real Pi TUI integration suite
+      - name: Run real Pi TUI integration suite against Dummy LLM Provider
         run: npm run test:pi-ci
+      - name: Run real Codex CLI integration suite against Dummy LLM Provider
+        run: npm run test:codex-ci
       - name: Upload captured real Claude Code grid fixtures
         if: always()
         uses: actions/upload-artifact@v4

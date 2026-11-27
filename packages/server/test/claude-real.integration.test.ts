@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DummyAnthropicServer } from "./helpers/dummyAnthropic.js";
+import { DummyLlmServer } from "./helpers/dummyLlm.js";
 import { IsolatedPtyDriver, dumpNonEmpty } from "./helpers/ptyDriver.js";
 
 const ENABLED = process.env.RUN_CLAUDE_CI === "1";
@@ -56,7 +56,7 @@ describe.skipIf(!ENABLED)("real Claude Code TUI parser CI suite (Dummy Anthropic
       await fs.writeFile(path.join(fakeHome, ".claude.json"), onboardingJson, "utf8");
       await fs.writeFile(path.join(fakeConfigDir, ".claude.json"), onboardingJson, "utf8");
 
-      const dummy = new DummyAnthropicServer({ workDir });
+      const dummy = new DummyLlmServer({ workDir });
       const baseUrl = await dummy.start();
 
       const driver = new IsolatedPtyDriver({

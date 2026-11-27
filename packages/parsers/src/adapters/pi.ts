@@ -20,7 +20,7 @@ import {
 import type { AdapterDetectContext, AdapterExtractContext, CliParserAdapter } from "./types.js";
 
 const PI_STATUS_LINE_RE =
-  /(\d+(?:\.\d+)?%\/\d+(?:\.\d+)?[KMG]?)\b.*?([a-zA-Z0-9._-]+)\s*[•·]\s*(off|minimal|low|medium|high|xhigh)\s*$/i;
+  /(\d+(?:\.\d+)?%\/\d+(?:\.\d+)?[KMG]?)\b.*?(?:\([a-zA-Z0-9._-]+\)\s+)?([a-zA-Z0-9._-]+)(?:\s*[•·]\s*(off|minimal|low|medium|high|xhigh))?\s*$/i;
 const PI_BINARY_RE = /(?:^|\/)(?:pi|pi-coding-agent)(?:\.m?js)?$/;
 
 /**
@@ -99,7 +99,7 @@ export const piAdapter: CliParserAdapter = {
         return {
           contextUsage: m[1],
           model: m[2],
-          thinkingLevel: m[3].toLowerCase(),
+          ...(m[3] ? { thinkingLevel: m[3].toLowerCase() } : {}),
         };
       }
     }

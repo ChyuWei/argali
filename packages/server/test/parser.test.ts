@@ -197,6 +197,24 @@ describe("bottom-grid interaction extractor", () => {
       model: "claude-opus-4-7",
       thinkingLevel: "medium",
     });
+
+    // Non-reasoning custom model status bar: `(dummy) dummy-model` without thinking level.
+    const noThinkGrid = await gridFromVt(
+      [
+        "\x1b[2J\x1b[H",
+        "────────────────────────────────────────────────────────────────────────────────────────────────",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────────────────────",
+        "/tmp/demo-repo",
+        "0.0%/128k (auto)                                                       (dummy) dummy-model",
+      ].join("\r\n"),
+      120,
+      8,
+    );
+    expect(extractTerminalMeta(noThinkGrid, "pi")).toEqual({
+      contextUsage: "0.0%/128k",
+      model: "dummy-model",
+    });
   });
 
   it("extracts Pi → arrow selector menus (/model, /settings)", async () => {
