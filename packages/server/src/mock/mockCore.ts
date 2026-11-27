@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { OscStatusRecord } from "@herdr-lens/protocol";
+import type { OscStatusRecord } from "@argali/protocol";
 import {
   FrameDecoder,
   FrameKind,
@@ -16,9 +16,12 @@ type DemoScene =
   | "claude_question"
   | "claude_idle"
   | "claude_working"
+  | "pi_idle"
+  | "pi_settings"
   | "codex_approval"
   | "codex_idle"
   | "generic_confirm"
+  | "shell_vim"
   | "generic_fallback";
 
 interface MockTerminal {
@@ -46,7 +49,7 @@ export class MockHerdrCore {
   constructor(socketPath?: string) {
     this.socketPath =
       socketPath ??
-      path.join("/tmp", `herdr-lens-mock-${process.pid}-${Date.now()}.sock`);
+      path.join("/tmp", `argali-mock-${process.pid}-${Date.now()}.sock`);
   }
 
   async start(seedDemos = true): Promise<string> {
@@ -90,6 +93,19 @@ export class MockHerdrCore {
     });
 
     this.createMockTerminal({
+      name: "pi-review",
+      argv: ["pi", "--model", "claude-opus-4-7"],
+      cwd,
+      cols: 200,
+      rows: 120,
+      scene: "pi_settings",
+      logLines: [
+        " pi v0.74.2",
+        " escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more",
+      ],
+    });
+
+    this.createMockTerminal({
       name: "codex-api",
       argv: ["codex", "--approval-mode", "suggest"],
       cwd,
@@ -103,15 +119,16 @@ export class MockHerdrCore {
     });
 
     this.createMockTerminal({
-      name: "deploy-check",
-      argv: ["sh", "-c", "./scripts/verify-release.sh"],
+      name: "vim-notes",
+      argv: ["vim", "README.md"],
       cwd,
       cols: 200,
       rows: 120,
-      scene: "generic_confirm",
+      scene: "shell_vim",
       logLines: [
-        "[verify] Build artifacts verified (sha256 OK)",
-        "[verify] Target environment: staging-ap-east-1",
+        "# Argali",
+        "~",
+        "~  -- NORMAL --  README.md [1,1]",
       ],
     });
   }
@@ -136,6 +153,11 @@ export class MockHerdrCore {
       rows: opts.rows,
       state: "live",
       status: sceneToOscStatus(scene),
+      foreground: scene === "shell_vim"
+        ? { pid: 4242, name: "vim", argv: ["vim", "README.md"], cwd: opts.cwd }
+        : scene.startsWith("pi_")
+          ? { pid: 4243, name: "pi", argv: opts.argv, cwd: opts.cwd }
+          : undefined,
       reported: scene.startsWith("claude_"),
       turn: 1,
       title: opts.name ?? address,
@@ -427,7 +449,11 @@ export class MockHerdrCore {
         return;
       } else if (k === "esc" || k === "escape") {
         term.logLines.push("→ Cancelled prompt (Esc)");
-        term.scene = term.scene.startsWith("codex") ? "codex_idle" : "claude_idle";
+        term.scene = term.scene.startsWith("codex")
+          ? "codex_idle"
+          : term.scene.startsWith("pi_")
+            ? "pi_idle"
+            : "claude_idle";
         term.selectedIndex = 0;
         this.syncStatusAndRepaint(term);
         return;
@@ -463,6 +489,20 @@ export class MockHerdrCore {
       return;
     }
 
+    if (term.scene === "pi_settings") {
+      const labels = [
+        "Auto-compact            true",
+        "Show images             true",
+        "Editor padding          0",
+        "Clear on shrink         false",
+      ];
+      term.logLines.push(`✔ Pi toggled: ${labels[chosenIdx] ?? "Option"}`);
+      term.scene = "pi_idle";
+      term.selectedIndex = 0;
+      this.syncStatusAndRepaint(term);
+      return;
+    }
+
     if (term.scene === "codex_approval") {
       const labels = ["Approve and run", "Approve for this session", "Reject"];
       term.logLines.push(`codex> Choice: ${labels[chosenIdx] ?? "Selected"}`);
@@ -481,7 +521,15 @@ export class MockHerdrCore {
     term.logLines.push(`❯ ${text}`);
     term.record.turn = (term.record.turn ?? 1) + 1;
 
-    if (term.scene.startsWith("codex")) {
+    if (term.scene.startsWith("pi_")) {
+      if (text.trim() === "/settings") {
+        term.scene = "pi_settings";
+      } else {
+        term.logLines.push(`pi> Completed: ${text}`);
+        term.scene = "pi_idle";
+      }
+      term.selectedIndex = 0;
+    } else if (term.scene.startsWith("codex")) {
       term.logLines.push("codex> Planning edits based on your instruction...");
       term.scene = "codex_approval";
       term.selectedIndex = 0;
@@ -524,13 +572,16 @@ export class MockHerdrCore {
 function inferSceneFromArgv(argv: string[]): DemoScene {
   const joined = argv.join(" ").toLowerCase();
   if (joined.includes("codex")) return "codex_approval";
+  if (/(?:^|\s|\/)pi(?:\s|$)/.test(joined)) return "pi_idle";
   if (joined.includes("claude")) return "claude_permission";
+  if (joined.includes("vim") || joined.includes("sh")) return "shell_vim";
   return "generic_confirm";
 }
 
 function getOptionCount(scene: DemoScene): number {
   if (scene === "claude_permission") return 3;
   if (scene === "claude_question") return 3;
+  if (scene === "pi_settings") return 4;
   if (scene === "codex_approval") return 3;
   return 0;
 }
@@ -625,6 +676,53 @@ function renderScene(term: MockTerminal): string {
       "\x1b[90m  accept edits off (shift+tab to cycle) · ? for shortcuts\x1b[0m",
       "\x1b[?25h\x1b[5;3H",
     ].join("\r\n");
+  }
+
+  if (term.scene === "pi_settings") {
+    const opts = [
+      "Auto-compact            true",
+      "Show images             true",
+      "Editor padding          0",
+      "Clear on shrink         false",
+    ];
+    const renderedOpts = opts
+      .map((label, i) => (i === idx ? `\x1b[36m→ ${label}\x1b[0m` : `  ${label}`))
+      .join("\r\n");
+
+    return [
+      clear,
+      "\x1b[?25l",
+      logs,
+      "",
+      "\x1b[90m────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+      ">",
+      "",
+      renderedOpts,
+      "  (1/4)",
+      "",
+      "  Type to search · Enter/Space to change · Esc to cancel",
+      "\x1b[90m────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+      term.record.cwd,
+      "0.0%/1.0M (auto)                                                       claude-opus-4-7 • medium",
+    ].join("\r\n");
+  }
+
+  if (term.scene === "pi_idle") {
+    return [
+      clear,
+      "\x1b[?25l",
+      logs,
+      "",
+      "\x1b[90m────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+      "",
+      "\x1b[90m────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+      term.record.cwd,
+      "0.0%/1.0M (auto)                                                       claude-opus-4-7 • medium",
+    ].join("\r\n");
+  }
+
+  if (term.scene === "shell_vim") {
+    return [clear, "\x1b[?25h", logs].join("\r\n");
   }
 
   if (term.scene === "codex_approval") {

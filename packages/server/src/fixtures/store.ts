@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { CapturedFixture } from "@herdr-lens/protocol";
+import type { CapturedFixture } from "@argali/protocol";
 
 export class FixtureStore {
   readonly dir: string;

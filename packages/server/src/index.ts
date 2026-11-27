@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ActionRequest, CliHint, ServerWsMessage } from "@herdr-lens/protocol";
+import type { ActionRequest, CliHint, ServerWsMessage } from "@argali/protocol";
 import { LensManager } from "./manager.js";
 import { MockHerdrCore } from "./mock/mockCore.js";
+import { FolderBrowseError, browseFolders } from "./fs/folders.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -15,10 +16,13 @@ const HOST = process.env.HOST ?? "0.0.0.0";
 const FIXED_COLS = Number(process.env.FIXED_COLS ?? 200);
 const FIXED_ROWS = Number(process.env.FIXED_ROWS ?? 120);
 const EXPLICIT_SOCKET = process.env.HC_SOCKET?.trim() || "";
-const SUPPORTED_CLIS: CliHint[] = (process.env.SUPPORTED_CLIS ?? "claude,pi")
+const SUPPORTED_CLIS: CliHint[] = (process.env.SUPPORTED_CLIS ?? "claude,pi,agy")
   .split(",")
   .map((s) => s.trim())
-  .filter((s): s is CliHint => s === "claude" || s === "pi" || s === "codex" || s === "generic");
+  .filter(
+    (s): s is CliHint =>
+      s === "claude" || s === "pi" || s === "agy" || s === "codex" || s === "generic",
+  );
 const FIXTURE_DIR = process.env.FIXTURE_DIR || path.join(REPO_ROOT, "fixtures", "captured");
 const WEB_DIST_DIR = path.join(REPO_ROOT, "packages", "web", "dist");
 
@@ -60,7 +64,11 @@ async function tryServeStatic(reqPath: string, res: http.ServerResponse): Promis
             ? "text/css; charset=utf-8"
             : ext === ".json"
               ? "application/json; charset=utf-8"
-              : "application/octet-stream";
+              : ext === ".webmanifest"
+                ? "application/manifest+json; charset=utf-8"
+                : ext === ".svg"
+                  ? "image/svg+xml"
+                  : "application/octet-stream";
     const data = await fs.readFile(resolved);
     res.writeHead(200, { "content-type": mime });
     res.end(data);
@@ -80,10 +88,10 @@ export async function startServer() {
     mode = "mock";
     mockCore = new MockHerdrCore();
     socketPath = await mockCore.start(true);
-    console.log(`[herdr-lens] Running in isolated MOCK herdr-core mode (${socketPath})`);
-    console.log(`[herdr-lens] Set HC_SOCKET=/path/to/isolated.sock to connect to a real herdr-core.`);
+    console.log(`[argali] Running in isolated MOCK herdr-core mode (${socketPath})`);
+    console.log(`[argali] Set HC_SOCKET=/path/to/isolated.sock to connect to a real herdr-core.`);
   } else {
-    console.log(`[herdr-lens] Connecting to explicit herdr-core socket: ${socketPath}`);
+    console.log(`[argali] Connecting to explicit herdr-core socket: ${socketPath}`);
   }
 
   const manager = new LensManager({
@@ -92,7 +100,7 @@ export async function startServer() {
     fixedCols: FIXED_COLS,
     fixedRows: FIXED_ROWS,
     fixtureDir: FIXTURE_DIR,
-    supportedClis: SUPPORTED_CLIS.length > 0 ? SUPPORTED_CLIS : ["claude", "pi"],
+    supportedClis: SUPPORTED_CLIS.length > 0 ? SUPPORTED_CLIS : ["claude", "pi", "agy"],
   });
 
   await manager.start();
@@ -140,10 +148,11 @@ export async function startServer() {
         return;
       }
 
-      const termMatch = pathname.match(/^\/api\/terminals\/([^/]+)(?:\/([^/]+))?$/);
+      const termMatch = pathname.match(/^\/api\/terminals\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?$/);
       if (termMatch) {
         const address = decodeURIComponent(termMatch[1]);
         const sub = termMatch[2];
+        const sub2 = termMatch[3];
 
         if (!sub && req.method === "GET") {
           const snap = manager.getSnapshot(address);
@@ -184,6 +193,43 @@ export async function startServer() {
           sendJson(res, 200, diff);
           return;
         }
+
+        if (sub === "transcript" && !sub2 && req.method === "GET") {
+          const rawLimit = Number(url.searchParams.get("limit") ?? 120);
+          const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 120;
+          const transcript = await manager.getTranscript(address, limit);
+          if (!transcript) return sendJson(res, 404, { error: "Terminal not found" });
+          sendJson(res, 200, { transcript });
+          return;
+        }
+
+        if (sub === "transcript" && sub2 === "detail" && req.method === "GET") {
+          const stepId = url.searchParams.get("stepId")?.trim();
+          if (!stepId) return sendJson(res, 400, { error: "Missing stepId" });
+          const detail = await manager.getTranscriptStepDetail(address, stepId);
+          if (!detail) return sendJson(res, 404, { error: "Step detail not found" });
+          sendJson(res, 200, { detail });
+          return;
+        }
+      }
+
+      if (req.method === "GET" && pathname === "/api/folders") {
+        const qPath = url.searchParams.get("path") ?? undefined;
+        const showHidden = url.searchParams.get("hidden") === "1";
+        try {
+          const result = await browseFolders(qPath, {
+            showHidden,
+            defaultDir: process.cwd(),
+          });
+          sendJson(res, 200, result);
+        } catch (err) {
+          if (err instanceof FolderBrowseError) {
+            sendJson(res, err.status, { error: err.message });
+          } else {
+            throw err;
+          }
+        }
+        return;
       }
 
       if (req.method === "GET" && pathname === "/api/fixtures") {
@@ -240,6 +286,14 @@ export async function startServer() {
     });
   });
 
+  manager.on("transcript_update", (address: string, transcript) => {
+    broadcast({
+      type: "transcript_update",
+      address,
+      transcript,
+    });
+  });
+
   wss.on("connection", (ws) => {
     clients.add(ws);
     const terminals = manager.listSnapshots();
@@ -271,7 +325,7 @@ export async function startServer() {
   });
 
   await new Promise<void>((resolve) => server.listen(PORT, HOST, resolve));
-  console.log(`[herdr-lens] Server listening on http://${HOST}:${PORT} (fixed grid ${FIXED_COLS}x${FIXED_ROWS})`);
+  console.log(`[argali] Server listening on http://${HOST}:${PORT} (fixed grid ${FIXED_COLS}x${FIXED_ROWS})`);
 
   const shutdown = async () => {
     wss.close();

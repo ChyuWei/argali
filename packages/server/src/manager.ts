@@ -9,7 +9,9 @@ import type {
   OscStatusRecord,
   ScreenGrid,
   TerminalSnapshot,
-} from "@herdr-lens/protocol";
+  TranscriptSnapshot,
+  TranscriptStepDetail,
+} from "@argali/protocol";
 import {
   HerdrClient,
   type AttachStreamHandle,
@@ -20,6 +22,7 @@ import { HeadlessVtGrid } from "./vt/grid.js";
 import { ScreenTracker } from "./vt/tracker.js";
 import { FixtureStore } from "./fixtures/store.js";
 import { readGitDiffSnapshot } from "./git/diff.js";
+import { TranscriptReader } from "./transcript/reader.js";
 
 interface ManagedTerminal {
   record: HerdrTerminalRecord;
@@ -58,6 +61,8 @@ export class LensManager extends EventEmitter {
   private client: HerdrClient;
   private terminals = new Map<string, ManagedTerminal>();
   private unsubscribeEvents: (() => void) | null = null;
+  private transcriptTimer: NodeJS.Timeout | null = null;
+  private readonly transcriptReader = new TranscriptReader();
   private readonly settleMs: number;
   private readonly supportedClis: CliHint[];
 
@@ -70,7 +75,7 @@ export class LensManager extends EventEmitter {
       rows: options.fixedRows ?? 120,
     };
     this.settleMs = options.settleMs ?? 550;
-    this.supportedClis = options.supportedClis ?? ["claude", "pi", "codex"];
+    this.supportedClis = options.supportedClis ?? ["claude", "pi", "agy", "codex"];
     this.fixtures = new FixtureStore(options.fixtureDir);
     this.client = new HerdrClient(this.socketPath);
   }
@@ -93,15 +98,26 @@ export class LensManager extends EventEmitter {
         await this.ensureManaged(rec);
       }
     }
+
+    // Lightly poll JSONL file stats (no re-parse unless size/mtime changes).
+    this.transcriptTimer = setInterval(() => {
+      void this.pollTranscripts();
+    }, 1500);
+    this.transcriptTimer.unref?.();
   }
 
   async stop(): Promise<void> {
+    if (this.transcriptTimer) {
+      clearInterval(this.transcriptTimer);
+      this.transcriptTimer = null;
+    }
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = null;
     for (const managed of this.terminals.values()) {
       managed.attach?.detach();
       managed.tracker.dispose();
       managed.vt.dispose();
+      this.transcriptReader.clear(managed.record.address);
     }
     this.terminals.clear();
     this.client.close();
@@ -304,6 +320,79 @@ export class LensManager extends EventEmitter {
     return readGitDiffSnapshot(cwd);
   }
 
+  async getTranscript(address: string, limit = 120): Promise<TranscriptSnapshot | null> {
+    const managed = this.terminals.get(address);
+    if (!managed) return null;
+    const trackerSnap =
+      managed.tracker.getSnapshot() ?? managed.tracker.onGridFrame(managed.vt.snapshot());
+    const { snapshot } = await this.transcriptReader.read(
+      {
+        address: managed.record.address,
+        cliHint: trackerSnap.cliHint,
+        cwd: managed.record.cwd ?? process.cwd(),
+        argv: managed.record.argv ?? [],
+        pid: managed.record.pid,
+        foreground: trackerSnap.foreground,
+        mode: this.mode,
+      },
+      limit,
+    );
+    return snapshot;
+  }
+
+  async getTranscriptStepDetail(
+    address: string,
+    stepId: string,
+  ): Promise<TranscriptStepDetail | null> {
+    const managed = this.terminals.get(address);
+    if (!managed) return null;
+    const trackerSnap =
+      managed.tracker.getSnapshot() ?? managed.tracker.onGridFrame(managed.vt.snapshot());
+    return this.transcriptReader.getStepDetail(
+      {
+        address: managed.record.address,
+        cliHint: trackerSnap.cliHint,
+        cwd: managed.record.cwd ?? process.cwd(),
+        argv: managed.record.argv ?? [],
+        pid: managed.record.pid,
+        foreground: trackerSnap.foreground,
+        mode: this.mode,
+      },
+      stepId,
+    );
+  }
+
+  private async pollTranscripts(): Promise<void> {
+    for (const managed of this.terminals.values()) {
+      const trackerSnap = managed.tracker.getSnapshot();
+      if (!trackerSnap) continue;
+      if (
+        trackerSnap.cliHint !== "claude" &&
+        trackerSnap.cliHint !== "pi" &&
+        trackerSnap.cliHint !== "agy"
+      ) {
+        continue;
+      }
+      try {
+        const { snapshot, changed } = await this.transcriptReader.read({
+          address: managed.record.address,
+          cliHint: trackerSnap.cliHint,
+          cwd: managed.record.cwd ?? process.cwd(),
+          argv: managed.record.argv ?? [],
+          pid: managed.record.pid,
+          foreground: trackerSnap.foreground,
+          mode: this.mode,
+        });
+        if (changed) {
+          this.emit("transcript_update", managed.record.address, snapshot);
+          this.emit("terminal_update", this.buildSnapshot(managed));
+        }
+      } catch {
+        // non-fatal; next tick will retry
+      }
+    }
+  }
+
   private async ensureManaged(rec: HerdrTerminalRecord): Promise<ManagedTerminal> {
     const existing = this.terminals.get(rec.address);
     if (existing) {
@@ -358,6 +447,7 @@ export class LensManager extends EventEmitter {
           managed.record.cols = nextCols;
           managed.record.rows = nextRows;
           managed.vt.resize(nextCols, nextRows);
+          this.emit("terminal_update", this.buildSnapshot(managed));
         },
         onData: (chunk: Buffer) => {
           this.appendRecentChunk(managed, chunk);
@@ -380,6 +470,14 @@ export class LensManager extends EventEmitter {
     managed.attach = handle;
     // Wait briefly for initial paint flush if queued immediately.
     await managed.writeChain;
+    // Prime transcript cache asynchronously without blocking attach.
+    void this.getTranscript(rec.address).then((snap) => {
+      if (snap && snap.source === "jsonl" && snap.totalEntries > 0) {
+        this.emit("transcript_update", rec.address, snap);
+        const cur = this.terminals.get(rec.address);
+        if (cur) this.emit("terminal_update", this.buildSnapshot(cur));
+      }
+    });
     this.emit("terminal_update", this.buildSnapshot(managed));
     return managed;
   }
@@ -411,6 +509,7 @@ export class LensManager extends EventEmitter {
         managed.attach?.detach();
         managed.tracker.dispose();
         managed.vt.dispose();
+        this.transcriptReader.clear(addr);
         this.terminals.delete(addr);
         this.emit("terminal_removed", addr);
       }
@@ -422,7 +521,16 @@ export class LensManager extends EventEmitter {
 
     if (ev.type === "status") {
       const status = (ev.data.status as OscStatusRecord | null) ?? null;
+      const prevState = managed.record.status?.state?.toLowerCase();
+      const nextState = status?.state?.toLowerCase();
       managed.record.status = status;
+      managed.record.status_ms =
+        typeof ev.data.status_ms === "number" ? ev.data.status_ms : Date.now();
+      if (typeof ev.data.turn === "number") {
+        managed.record.turn = ev.data.turn;
+      } else if (prevState === "working" && nextState && nextState !== "working") {
+        managed.record.turn = (managed.record.turn ?? 0) + 1;
+      }
       managed.tracker.setOscStatus(status);
       this.emit("terminal_update", this.buildSnapshot(managed));
     } else if (ev.type === "foreground") {
@@ -440,6 +548,7 @@ export class LensManager extends EventEmitter {
         managed.record.cols = cols;
         managed.record.rows = rows;
         managed.vt.resize(cols, rows);
+        this.emit("terminal_update", this.buildSnapshot(managed));
       }
     }
   }
@@ -461,11 +570,15 @@ export class LensManager extends EventEmitter {
       state: trackerSnap.state,
       stateSource: trackerSnap.stateSource,
       oscStatus: trackerSnap.oscStatus,
+      turn: Math.max(managed.record.turn ?? 0, trackerSnap.turn),
+      statusChangedMs: managed.record.status_ms ?? trackerSnap.statusChangedMs,
       stable: trackerSnap.stable,
       lastActivityMs: trackerSnap.lastActivityMs,
       meta: trackerSnap.meta,
       interaction: trackerSnap.interaction,
       previewLines: trackerSnap.previewLines,
+      readerLines: trackerSnap.readerLines,
+      transcript: this.transcriptReader.getCachedMeta(managed.record.address),
     };
   }
 }

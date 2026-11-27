@@ -15,7 +15,7 @@ describe("end-to-end framed socket + VT grid + parser + optimistic-lock injectio
   });
 
   it("extracts Claude/Codex prompts over Unix socket framed mode and safely injects choices", async () => {
-    const fixtureDir = await fs.mkdtemp(path.join("/tmp", "herdr-lens-fixtures-"));
+    const fixtureDir = await fs.mkdtemp(path.join("/tmp", "argali-fixtures-"));
     const mock = new MockHerdrCore();
     const socketPath = await mock.start(true);
     const manager = new LensManager({
@@ -37,7 +37,7 @@ describe("end-to-end framed socket + VT grid + parser + optimistic-lock injectio
     await new Promise((r) => setTimeout(r, 120));
 
     const list = manager.listSnapshots();
-    expect(list.length).toBe(3);
+    expect(list.length).toBe(4);
 
     const claude = list.find((t) => t.name === "claude-auth")!;
     expect(claude).toBeDefined();

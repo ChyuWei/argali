@@ -1,6 +1,6 @@
 import net from "node:net";
 import { EventEmitter } from "node:events";
-import type { ForegroundProcess, OscStatusRecord } from "@herdr-lens/protocol";
+import type { ForegroundProcess, OscStatusRecord } from "@argali/protocol";
 import {
   FrameDecoder,
   FrameKind,
@@ -18,7 +18,9 @@ export interface HerdrTerminalRecord {
   cols: number;
   rows: number;
   state: string; // "live" | "finished"
+  pid?: number | null;
   status?: OscStatusRecord | null;
+  status_ms?: number | null;
   foreground?: ForegroundProcess | null;
   reported?: boolean;
   turn?: number;

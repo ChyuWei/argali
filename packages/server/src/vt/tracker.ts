@@ -4,17 +4,19 @@ import type {
   ExtractedInteraction,
   ForegroundProcess,
   OscStatusRecord,
+  ReaderLine,
   ScreenGrid,
   StateSource,
   TerminalMeta,
-} from "@herdr-lens/protocol";
+} from "@argali/protocol";
 import {
   computeVisibleScreenHash,
   detectCliHint,
   extractInteraction,
+  extractReaderLines,
   extractTerminalMeta,
   looksLikeWorking,
-} from "@herdr-lens/parsers";
+} from "@argali/parsers";
 
 export interface TrackerStateSnapshot {
   cliHint: CliHint;
@@ -23,11 +25,14 @@ export interface TrackerStateSnapshot {
   state: AgentState;
   stateSource: StateSource;
   oscStatus: OscStatusRecord | null;
+  turn: number;
+  statusChangedMs: number;
   stable: boolean;
   lastActivityMs: number;
   meta?: TerminalMeta;
   interaction: ExtractedInteraction;
   previewLines: string[];
+  readerLines: ReaderLine[];
 }
 
 export interface ScreenTrackerOptions {
@@ -54,6 +59,9 @@ export class ScreenTracker {
   private foreground: ForegroundProcess | null = null;
   private lastScreenHash = "";
   private lastActivityMs = Date.now();
+  private statusChangedMs = Date.now();
+  private localTurn = 0;
+  private lastDerivedState: AgentState = "unknown";
   private stable = false;
   private settleTimer: NodeJS.Timeout | null = null;
   private lastGrid: ScreenGrid | null = null;
@@ -62,7 +70,7 @@ export class ScreenTracker {
   constructor(options: ScreenTrackerOptions) {
     this.argv = options.argv;
     this.settleMs = options.settleMs ?? 550;
-    this.supportedClis = options.supportedClis ?? ["claude", "pi", "codex"];
+    this.supportedClis = options.supportedClis ?? ["claude", "pi", "agy", "codex"];
     this.onUpdate = options.onUpdate;
   }
 
@@ -139,11 +147,19 @@ export class ScreenTracker {
       supportedClis: this.supportedClis,
     });
     const { state, source } = this.deriveState(grid, interaction);
+    if (state !== this.lastDerivedState) {
+      if (this.lastDerivedState === "working" && (state === "done" || state === "idle")) {
+        this.localTurn += 1;
+      }
+      this.lastDerivedState = state;
+      this.statusChangedMs = Date.now();
+    }
 
     const previewLines = grid.lines
       .filter((l) => l.trimmed.length > 0)
       .slice(-4)
       .map((l) => l.trimmed);
+    const readerLines = extractReaderLines(grid, 45);
 
     const next: TrackerStateSnapshot = {
       cliHint,
@@ -152,11 +168,14 @@ export class ScreenTracker {
       state,
       stateSource: source,
       oscStatus: this.oscStatus,
+      turn: this.localTurn,
+      statusChangedMs: this.statusChangedMs,
       stable: this.stable,
       lastActivityMs: this.lastActivityMs,
       meta: supported ? extractTerminalMeta(grid, cliHint) : undefined,
       interaction,
       previewLines,
+      readerLines,
     };
 
     const meaningfulDiff =
@@ -166,7 +185,10 @@ export class ScreenTracker {
       this.current.supported !== next.supported ||
       this.current.foreground?.pid !== next.foreground?.pid ||
       this.current.interaction.snapshotHash !== next.interaction.snapshotHash ||
-      this.current.interaction.kind !== next.interaction.kind;
+      this.current.interaction.kind !== next.interaction.kind ||
+      this.current.readerLines.length !== next.readerLines.length ||
+      this.current.readerLines[this.current.readerLines.length - 1] !==
+        next.readerLines[next.readerLines.length - 1];
 
     this.current = next;
     if (emit && meaningfulDiff) {
