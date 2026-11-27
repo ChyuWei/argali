@@ -1,0 +1,10 @@
+{
+  "name": "Argali",
+  "short_name": "Argali",
+  "description": "Zero-intrusion H5 GUI lens for herdr-core terminal agents",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090c12",
+  "theme_color": "#090c12",
+  "orientation": "portrait-primary"
+}

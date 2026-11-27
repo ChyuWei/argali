@@ -1,503 +1,367 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
-import type {
-  ActionRequest,
-  ActionResult,
-  GitDiffSnapshot,
-  ServerWsMessage,
-  TerminalSnapshot,
-} from "@herdr-lens/protocol";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ActionRequest } from "@argali/protocol";
+import { useLensClient, type SpawnTerminalParams } from "./hooks/useLensClient";
+import { useViewportHeight } from "./hooks/useViewportHeight";
+import { useUnreadState } from "./hooks/useUnreadState";
+import { TerminalViewport, type ViewMode } from "./components/TerminalViewport";
+import { InteractionDock } from "./components/InteractionDock";
+import {
+  DrawerModal,
+  MoreSheet,
+  SessionRoster,
+  cliGlyph,
+  folderName,
+  type DrawerTab,
+} from "./components/Drawers";
 
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
+interface ToastMessage {
+  id: number;
+  text: string;
+  tone: "info" | "error";
+}
+
+function getDefaultViewMode(): ViewMode {
+  if (typeof window !== "undefined" && window.innerWidth < 860) {
+    return "reader";
   }
-  return bytes;
+  return "terminal";
 }
 
 export function App() {
-  const [mode, setMode] = useState<"mock" | "herdr">("mock");
-  const [fixedSize, setFixedSize] = useState({ cols: 200, rows: 120 });
-  const [connected, setConnected] = useState(false);
-  const [terminals, setTerminals] = useState<Record<string, TerminalSnapshot>>({});
-  const [selectedAddr, setSelectedAddr] = useState<string>("");
-  const [rightTab, setRightTab] = useState<"card" | "json" | "diff">("card");
-  const [inputText, setInputText] = useState("");
-  const [captureLabel, setCaptureLabel] = useState("");
-  const [toast, setToast] = useState<string | null>(null);
-  const [gitDiff, setGitDiff] = useState<GitDiffSnapshot | null>(null);
-  const [busy, setBusy] = useState(false);
+  useViewportHeight();
 
-  const termContainerRef = useRef<HTMLDivElement | null>(null);
-  const xtermRef = useRef<Terminal | null>(null);
-  const vtHistoryRef = useRef<Map<string, Uint8Array[]>>(new Map());
-  const selectedAddrRef = useRef<string>("");
+  const {
+    mode,
+    fixedSize,
+    connectionState,
+    terminals,
+    transcripts,
+    terminalList,
+    busy,
+    subscribeVt,
+    getVtHistory,
+    sendAction,
+    captureFixture,
+    fetchDiff,
+    fetchTranscript,
+    fetchStepDetail,
+    browseFolders,
+    spawnTerminal,
+    killTerminal,
+  } = useLensClient();
 
-  useEffect(() => {
-    selectedAddrRef.current = selectedAddr;
-  }, [selectedAddr]);
+  const [selectedAddress, setSelectedAddress] = useState<string | null>(null);
+  const [transcriptLimits, setTranscriptLimits] = useState<Record<string, number>>({});
+  const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
+  const [showKeybar, setShowKeybar] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const terminalList = useMemo(
-    () => Object.values(terminals).sort((a, b) => a.address.localeCompare(b.address)),
-    [terminals],
-  );
-  const active = selectedAddr ? terminals[selectedAddr] : terminalList[0];
-
-  useEffect(() => {
-    if (!selectedAddr && terminalList.length > 0) {
-      setSelectedAddr(terminalList[0].address);
+  const showToast = useCallback((text: string, tone: "info" | "error" = "info") => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
     }
-  }, [selectedAddr, terminalList]);
-
-  // Mount xterm.js at the exact fixed logical grid size (never resizes remote PTY).
-  useEffect(() => {
-    if (!termContainerRef.current) return;
-    const term = new Terminal({
-      cols: fixedSize.cols,
-      rows: fixedSize.rows,
-      fontSize: 12,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-      theme: {
-        background: "#090b10",
-        foreground: "#e6ebf5",
-        cursor: "#4f8cff",
-      },
-      convertEol: false,
-      scrollback: 1000,
-    });
-    term.open(termContainerRef.current);
-    xtermRef.current = term;
-    return () => {
-      term.dispose();
-      xtermRef.current = null;
-    };
-  }, [fixedSize.cols, fixedSize.rows]);
-
-  // Replay buffered VT chunks when switching active terminal.
-  useEffect(() => {
-    const term = xtermRef.current;
-    if (!term || !active) return;
-    term.reset();
-    const chunks = vtHistoryRef.current.get(active.address) ?? [];
-    for (const chunk of chunks) {
-      term.write(chunk);
-    }
-    term.scrollToBottom();
-    if (termContainerRef.current) {
-      termContainerRef.current.scrollTop = termContainerRef.current.scrollHeight;
-    }
-  }, [active?.address]);
-
-  // Connect to parser server WebSocket.
-  useEffect(() => {
-    const proto = window.location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${window.location.host}/ws`);
-
-    ws.onopen = () => setConnected(true);
-    ws.onclose = () => setConnected(false);
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data)) as ServerWsMessage;
-      if (msg.type === "hello") {
-        setMode(msg.mode);
-        setFixedSize(msg.fixedSize);
-        const map: Record<string, TerminalSnapshot> = {};
-        for (const t of msg.terminals) {
-          map[t.address] = t;
-        }
-        setTerminals(map);
-        if (msg.terminals.length > 0) {
-          setSelectedAddr((prev) => prev || msg.terminals[0].address);
-        }
-      } else if (msg.type === "terminal_update") {
-        setTerminals((prev) => ({
-          ...prev,
-          [msg.terminal.address]: msg.terminal,
-        }));
-      } else if (msg.type === "terminal_removed") {
-        vtHistoryRef.current.delete(msg.address);
-        setTerminals((prev) => {
-          const next = { ...prev };
-          delete next[msg.address];
-          return next;
-        });
-      } else if (msg.type === "vt_chunk") {
-        const bytes = base64ToBytes(msg.dataBase64);
-        const list = msg.reset ? [] : (vtHistoryRef.current.get(msg.address) ?? []);
-        list.push(bytes);
-        if (list.length > 400) list.splice(0, list.length - 400);
-        vtHistoryRef.current.set(msg.address, list);
-
-        if (msg.address === selectedAddrRef.current && xtermRef.current) {
-          if (msg.reset) xtermRef.current.reset();
-          xtermRef.current.write(bytes, () => {
-            xtermRef.current?.scrollToBottom();
-            if (termContainerRef.current) {
-              termContainerRef.current.scrollTop = termContainerRef.current.scrollHeight;
-            }
-          });
-        }
-      }
-    };
-
-    return () => ws.close();
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 2600);
   }, []);
 
-  // Load side-channel git diff when switching to Diff tab.
   useEffect(() => {
-    if (rightTab !== "diff" || !active) return;
-    fetch(`/api/terminals/${encodeURIComponent(active.address)}/diff`)
-      .then((r) => r.json())
-      .then((data: GitDiffSnapshot) => setGitDiff(data))
-      .catch(() => setGitDiff(null));
-  }, [rightTab, active?.address]);
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
-  const showToast = (message: string) => {
-    setToast(message);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === message ? null : prev));
-    }, 3500);
-  };
+  // Keep selected terminal valid as terminals appear/disappear.
+  useEffect(() => {
+    if (terminalList.length === 0) {
+      setSelectedAddress(null);
+      return;
+    }
+    if (!selectedAddress || !terminals[selectedAddress]) {
+      setSelectedAddress(terminalList[0].address);
+    }
+  }, [terminalList, terminals, selectedAddress]);
 
-  const sendAction = async (action: ActionRequest) => {
+  const active = selectedAddress ? terminals[selectedAddress] : terminalList[0];
+  const activeLimit = active ? (transcriptLimits[active.address] ?? 100) : 100;
+  const unreadMap = useUnreadState(terminalList, active?.address ?? null);
+
+  useEffect(() => {
     if (!active) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/terminals/${encodeURIComponent(active.address)}/action`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(action),
-      });
-      const result = (await res.json()) as ActionResult;
-      if (result.ok) {
-        showToast(
-          result.sentKeys ? `Injected keys: ${result.sentKeys.join(" → ")}` : "Action sent",
-        );
+    void fetchTranscript(active.address, activeLimit);
+  }, [active?.address, activeLimit, fetchTranscript]);
+
+  const otherAttentionCount = useMemo(
+    () =>
+      terminalList.filter(
+        (t) =>
+          t.address !== active?.address &&
+          (t.state === "blocked" || t.state === "error" || Boolean(unreadMap[t.address])),
+      ).length,
+    [terminalList, active?.address, unreadMap],
+  );
+
+  const handleAction = useCallback(
+    async (action: ActionRequest): Promise<boolean> => {
+      if (!active) return false;
+      const res = await sendAction(active.address, action);
+      if (!res.ok) {
+        if (res.code === "stale_snapshot") {
+          showToast("屏幕状态已更新，请重新确认后再操作", "error");
+        } else {
+          showToast(res.error ?? "操作发送失败", "error");
+        }
+        return false;
+      }
+      if (action.type === "interrupt") {
+        showToast("已发送中断信号 (Ctrl+C)");
+      }
+      return true;
+    },
+    [active, sendAction, showToast],
+  );
+
+  const handleCapture = useCallback(
+    async (label: string) => {
+      if (!active) return;
+      const fx = await captureFixture(active.address, label);
+      if (fx) {
+        showToast(`已保存回归帧 ${fx.id}`);
       } else {
-        showToast(`Blocked (${result.code ?? "error"}): ${result.error}`);
+        showToast("保存回归帧失败", "error");
       }
-    } catch (err) {
-      showToast(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [active, captureFixture, showToast],
+  );
 
-  const captureFrame = async () => {
+  const handleSpawn = useCallback(
+    async (params: SpawnTerminalParams) => {
+      const created = await spawnTerminal(params);
+      if (created) {
+        setSelectedAddress(created.address);
+        showToast(`已启动 ${created.name ?? created.address}`);
+      } else {
+        showToast("启动终端失败", "error");
+      }
+    },
+    [spawnTerminal, showToast],
+  );
+
+  const handleKill = useCallback(async () => {
     if (!active) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/terminals/${encodeURIComponent(active.address)}/capture`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ label: captureLabel }),
-      });
-      const data = (await res.json()) as { fixture?: { id: string } };
-      if (data.fixture) {
-        setCaptureLabel("");
-        showToast(`Saved fixture: ${data.fixture.id}`);
-      }
-    } finally {
-      setBusy(false);
+    const label = active.name ?? active.address;
+    const ok = await killTerminal(active.address);
+    if (ok) {
+      showToast(`已结束 ${label}`);
+    } else {
+      showToast("结束终端失败", "error");
     }
-  };
+  }, [active, killTerminal, showToast]);
 
-  const blockedCount = terminalList.filter((t) => t.state === "blocked").length;
+  const handleSelectSession = useCallback((address: string) => {
+    setSelectedAddress(address);
+    setRosterOpen(false);
+  }, []);
+
+  const effectiveMode: ViewMode =
+    active?.interaction.kind === "terminal_only" ? "terminal" : viewMode;
 
   return (
-    <div className="layout">
-      <header className="topbar">
-        <div className="brand">
-          <span>Herdr Lens</span>
-          <span className="badge">{mode === "mock" ? "MOCK CORE" : "LIVE HERDR-CORE"}</span>
-          <span className="badge">
-            Grid {fixedSize.cols}×{fixedSize.rows}
-          </span>
-          <span className={`badge ${connected ? "idle" : "error"}`}>
-            {connected ? "WS Connected" : "Disconnected"}
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {blockedCount > 0 && (
-            <span className="badge blocked">{blockedCount} Blocked · Needs Action</span>
-          )}
-        </div>
-      </header>
+    <div className="lens-shell">
+      {/* Desktop Permanent Left Sidebar */}
+      <aside className="desktop-sidebar" aria-label="会话列表">
+        <SessionRoster
+          terminals={terminalList}
+          selectedAddress={active?.address ?? null}
+          unreadMap={unreadMap}
+          mode={mode}
+          connectionState={connectionState}
+          fixedSize={fixedSize}
+          onSelect={handleSelectSession}
+          onSpawnClick={() => setDrawerTab("spawn")}
+        />
+      </aside>
 
-      <nav className="tabs">
-        {terminalList.map((t) => (
-          <button
-            key={t.address}
-            className={`tab ${active?.address === t.address ? "active" : ""}`}
-            onClick={() => setSelectedAddr(t.address)}
-          >
-            <strong>{t.name ?? t.address}</strong>
-            <span className={`badge ${t.state}`}>{t.state}</span>
-            <span className="badge">{t.cliHint}</span>
-          </button>
-        ))}
-      </nav>
-
-      <main className="main">
-        {/* Left pane: always-visible Live Terminal escape hatch */}
-        <section className="left-pane">
-          <div className="pane-header">
-            <span>
-              Live Terminal (Escape Hatch) · {active ? `${active.address} (${active.cols}×${active.rows})` : "—"}
-            </span>
-            <span>{active ? `source: ${active.stateSource} · ${active.stable ? "stable" : "updating"}` : ""}</span>
-          </div>
-          <div className="term-wrap" ref={termContainerRef} />
-          <div className="keybar">
-            {["up", "down", "enter", "tab", "shift+tab", "esc", "1", "2", "3"].map((key) => (
-              <button
-                key={key}
-                className="key-btn"
-                disabled={!active || busy}
-                onClick={() => sendAction({ type: "keys", keys: [key] })}
-              >
-                {key}
-              </button>
-            ))}
+      {/* Main Column: Single-Row Header + Unified Stage */}
+      <div className="main-column">
+        <header className="top-header">
+          <div className="header-left">
             <button
-              className="key-btn danger"
-              disabled={!active || busy}
-              onClick={() => sendAction({ type: "interrupt" })}
+              className="drawer-toggle-btn"
+              onClick={() => setRosterOpen(true)}
+              aria-label="打开会话列表"
             >
-              Interrupt (Esc/Ctrl+C)
+              <span className="hamburger" aria-hidden="true">
+                ☰
+              </span>
+              {otherAttentionCount > 0 && (
+                <span className="drawer-badge">{otherAttentionCount}</span>
+              )}
             </button>
-          </div>
-        </section>
 
-        {/* Right pane: Extracted mobile interaction card + raw JSON + side-channel Git Diff */}
-        <aside className="right-pane">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <div className="subtabs">
+            {active ? (
               <button
-                className={`subtab ${rightTab === "card" ? "active" : ""}`}
-                onClick={() => setRightTab("card")}
+                className="header-context"
+                onClick={() => {
+                  if (window.innerWidth < 840) setRosterOpen(true);
+                }}
+                title={`${active.name ?? active.address} · ${active.cwd}`}
               >
-                Mobile Card
+                <span className={`cli-mark small cli-${active.cliHint}`}>
+                  {cliGlyph(active.cliHint)}
+                </span>
+                <span className="header-title">{active.name ?? active.address}</span>
+                <span className={`status-dot state-${active.state}`} />
+                <span className="header-crumb">{folderName(active.cwd)}</span>
               </button>
-              <button
-                className={`subtab ${rightTab === "json" ? "active" : ""}`}
-                onClick={() => setRightTab("json")}
-              >
-                Parsed JSON
-              </button>
-              <button
-                className={`subtab ${rightTab === "diff" ? "active" : ""}`}
-                onClick={() => setRightTab("diff")}
-              >
-                Git Diff
-              </button>
-            </div>
-            {active && (
-              <span className="badge">hash {active.interaction.snapshotHash}</span>
+            ) : (
+              <div className="header-context static">
+                <span className="header-title">Argali</span>
+              </div>
             )}
           </div>
 
-          {toast && <div className="toast">{toast}</div>}
+          <div className="header-right">
+            {connectionState !== "open" && (
+              <span className="conn-chip">
+                {connectionState === "reconnecting" ? "重连中…" : "连接中…"}
+              </span>
+            )}
 
-          {active && rightTab === "card" && (
-            <>
-              <div className="card">
-                <div className="card-title">
-                  <span>
-                    {active.interaction.kind.toUpperCase()} · {active.interaction.ruleId}
-                  </span>
-                  <span className={`badge ${active.state}`}>
-                    {active.state} ({Math.round(active.interaction.confidence * 100)}%)
-                  </span>
-                </div>
-
-                {active.interaction.kind === "choice" && (
-                  <>
-                    {active.interaction.contextLines.length > 0 && (
-                      <div className="context-box">
-                        {active.interaction.contextLines.join("\n")}
-                      </div>
-                    )}
-                    <div className="option-list">
-                      {active.interaction.options.map((opt) => (
-                        <button
-                          key={opt.index}
-                          className={`option-btn ${opt.selected ? "selected" : ""}`}
-                          disabled={busy}
-                          onClick={() =>
-                            sendAction({
-                              type: "select_option",
-                              optionIndex: opt.index,
-                              expectedHash: active.interaction.snapshotHash,
-                            })
-                          }
-                        >
-                          <span className="option-key">{opt.shortcutKey ?? opt.index + 1}</span>
-                          <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                            <span>{opt.label}</span>
-                            {opt.description && (
-                              <span style={{ fontSize: 11, color: "var(--muted)" }}>{opt.description}</span>
-                            )}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                {active.interaction.kind === "confirm" && (
-                  <>
-                    {active.interaction.contextLines.length > 0 && (
-                      <div className="context-box">
-                        {active.interaction.contextLines.join("\n")}
-                      </div>
-                    )}
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>{active.interaction.question}</div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button
-                        className="primary-btn"
-                        style={{ flex: 1 }}
-                        disabled={busy}
-                        onClick={() =>
-                          sendAction({
-                            type: "confirm",
-                            accepted: true,
-                            expectedHash: active.interaction.snapshotHash,
-                          })
-                        }
-                      >
-                        Approve ({active.interaction.yesKey})
-                      </button>
-                      <button
-                        className="secondary-btn"
-                        style={{ flex: 1 }}
-                        disabled={busy}
-                        onClick={() =>
-                          sendAction({
-                            type: "confirm",
-                            accepted: false,
-                            expectedHash: active.interaction.snapshotHash,
-                          })
-                        }
-                      >
-                        Reject ({active.interaction.noKey})
-                      </button>
-                    </div>
-                  </>
-                )}
-
-                {active.interaction.kind === "text_input" && (
-                  <>
-                    {active.interaction.contextLines.length > 0 && (
-                      <div className="context-box">
-                        {active.interaction.contextLines.join("\n")}
-                      </div>
-                    )}
-                    <form
-                      className="input-row"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!inputText.trim()) return;
-                        void sendAction({
-                          type: "send_text",
-                          text: inputText,
-                          expectedHash: active.interaction.snapshotHash,
-                        }).then(() => setInputText(""));
-                      }}
-                    >
-                      <input
-                        className="text-input"
-                        value={inputText}
-                        onChange={(e) => setInputText(e.target.value)}
-                        placeholder={active.interaction.placeholder ?? "Send instruction to agent..."}
-                      />
-                      <button className="primary-btn" type="submit" disabled={busy || !inputText.trim()}>
-                        Send
-                      </button>
-                    </form>
-                  </>
-                )}
-
-                {active.interaction.kind === "terminal_only" && (
-                  <div style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>
-                    <div>
-                      <strong>Terminal-Only Mode</strong>
-                    </div>
-                    <div>{active.interaction.reason}</div>
-                    {active.interaction.foreground && (
-                      <div className="context-box" style={{ marginTop: 8 }}>
-                        pid={active.interaction.foreground.pid} · {active.interaction.foreground.name}{" "}
-                        ({active.interaction.foreground.argv.join(" ")})
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {active.interaction.kind === "fallback" && (
-                  <>
-                    <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      {active.interaction.reason} — use the Live Terminal keybar on the left as your escape hatch.
-                    </div>
-                    <div className="context-box">{active.interaction.bottomLines.join("\n")}</div>
-                  </>
-                )}
-              </div>
-
-              {/* Capture Frame Fixture Card */}
-              <div className="card">
-                <div className="card-title">
-                  <span>Fixture Recorder (Golden Regression Tests)</span>
-                </div>
-                <div className="input-row">
-                  <input
-                    className="text-input"
-                    value={captureLabel}
-                    onChange={(e) => setCaptureLabel(e.target.value)}
-                    placeholder="Fixture label, e.g. claude-bash-approve"
-                  />
-                  <button className="secondary-btn" disabled={busy} onClick={captureFrame}>
-                    Capture Frame
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          {active && rightTab === "json" && (
-            <div className="card">
-              <div className="card-title">
-                <span>Extracted Snapshot JSON</span>
-              </div>
-              <pre className="json-pre">{JSON.stringify(active, null, 2)}</pre>
-            </div>
-          )}
-
-          {active && rightTab === "diff" && (
-            <div className="card">
-              <div className="card-title">
-                <span>Side-Channel Git Diff {gitDiff?.branch ? `(${gitDiff.branch})` : ""}</span>
-                <span className="badge">{gitDiff?.files.length ?? 0} changed</span>
-              </div>
-              {gitDiff?.files.map((f) => (
-                <div
-                  key={f.path}
-                  style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}
+            {active && active.interaction.kind !== "terminal_only" && (
+              <div className="mode-switch" role="tablist" aria-label="视图切换">
+                <button
+                  role="tab"
+                  aria-selected={effectiveMode === "reader"}
+                  className={`mode-switch-btn ${effectiveMode === "reader" ? "is-active" : ""}`}
+                  onClick={() => setViewMode("reader")}
                 >
-                  <span>
-                    <strong>[{f.status}]</strong> {f.path}
-                  </span>
-                  <span>
-                    <span style={{ color: "#4ade80" }}>+{f.additions}</span>{" "}
-                    <span style={{ color: "#f87171" }}>-{f.deletions}</span>
-                  </span>
-                </div>
-              ))}
-              <pre className="json-pre">{gitDiff?.diff || "No unstaged diff in this cwd."}</pre>
+                  阅读
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={effectiveMode === "terminal"}
+                  className={`mode-switch-btn ${effectiveMode === "terminal" ? "is-active" : ""}`}
+                  onClick={() => setViewMode("terminal")}
+                >
+                  终端
+                </button>
+              </div>
+            )}
+
+            <button
+              className="more-icon-btn"
+              onClick={() => setMoreOpen(true)}
+              aria-label="更多操作"
+            >
+              ⋯
+            </button>
+          </div>
+        </header>
+
+        <main className={`stage mode-${effectiveMode}`}>
+          {active ? (
+            <>
+              <TerminalViewport
+                terminal={active}
+                transcript={transcripts[active.address]}
+                fixedSize={fixedSize}
+                viewMode={viewMode}
+                showKeybar={showKeybar}
+                busy={busy}
+                subscribeVt={subscribeVt}
+                getVtHistory={getVtHistory}
+                onLoadMoreTranscript={() =>
+                  setTranscriptLimits((prev) => ({
+                    ...prev,
+                    [active.address]: (prev[active.address] ?? 100) + 120,
+                  }))
+                }
+                onFetchStepDetail={(stepId) => fetchStepDetail(active.address, stepId)}
+                onAction={(act) => void handleAction(act)}
+              />
+              <InteractionDock
+                key={active.address}
+                terminal={active}
+                activeAsk={transcripts[active.address]?.activeAsk}
+                busy={busy}
+                showKeybar={showKeybar}
+                onToggleKeybar={() => setShowKeybar((v) => !v)}
+                onAction={handleAction}
+              />
+            </>
+          ) : (
+            <div className="empty-stage">
+              <div className="empty-stage-card">
+                <h2>Argali</h2>
+                <p>零侵入终端 GUI 壳层。启动一个 Claude、Pi 或原生终端开始使用。</p>
+                <button className="primary-pill" onClick={() => setDrawerTab("spawn")}>
+                  + 新建终端会话
+                </button>
+              </div>
             </div>
           )}
-        </aside>
-      </main>
+        </main>
+      </div>
+
+      {/* Mobile Slide-Over Session Drawer */}
+      {rosterOpen && (
+        <div className="drawer-backdrop" onClick={() => setRosterOpen(false)}>
+          <div className="mobile-drawer" onClick={(e) => e.stopPropagation()}>
+            <SessionRoster
+              terminals={terminalList}
+              selectedAddress={active?.address ?? null}
+              unreadMap={unreadMap}
+              mode={mode}
+              connectionState={connectionState}
+              fixedSize={fixedSize}
+              onSelect={handleSelectSession}
+              onSpawnClick={() => {
+                setRosterOpen(false);
+                setDrawerTab("spawn");
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* More Action Sheet (`⋯`) */}
+      <MoreSheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        terminal={active}
+        showKeybar={showKeybar}
+        busy={busy}
+        onToggleKeybar={() => setShowKeybar((v) => !v)}
+        onOpenDrawer={setDrawerTab}
+        onAction={handleAction}
+        onKill={active ? handleKill : undefined}
+      />
+
+      {/* Detail Modals: Diff / Parser Inspector / Spawn */}
+      <DrawerModal
+        openTab={drawerTab}
+        onClose={() => setDrawerTab(null)}
+        terminal={active}
+        busy={busy}
+        fetchDiff={fetchDiff}
+        browseFolders={browseFolders}
+        onCapture={handleCapture}
+        onSpawn={handleSpawn}
+        onKill={active ? handleKill : undefined}
+      />
+
+      {/* Toast Feedback */}
+      {toast && (
+        <div key={toast.id} className={`toast toast-${toast.tone}`} role="status">
+          {toast.text}
+        </div>
+      )}
     </div>
   );
 }
