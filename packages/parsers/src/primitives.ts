@@ -4,9 +4,11 @@ import type {
   CliHint,
   ConfirmInteraction,
   GridRow,
+  ReaderLine,
+  ReaderLineKind,
   ScreenGrid,
   TextInputInteraction,
-} from "@herdr-lens/protocol";
+} from "@argali/protocol";
 
 export const BOX_BORDER_RE = /^[\s╭╮╰╯┌┐└┘─━═╌╍┄┅┈┉│┃┼┬┴├┤]+$/;
 export const SPINNER_CHARS_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒✳✶✻✽✢·]/;
@@ -65,6 +67,34 @@ export function getNonEmptyBottomRows(grid: ScreenGrid, count: number): GridRow[
     }
   }
   return out.reverse();
+}
+
+const READER_RULE_RE = /^[\s─━═╌╍┄┅]+$/;
+const READER_USER_RE = /^\s*[❯›]\s+\S/;
+const READER_TOOL_RE = /^\s*[●⏺⎿✓✔⚙]/;
+const READER_META_RE =
+  /^\s*(0\.\d+%|\d+\.\d+%|bypass\s+permissions|manual\s+mode|auto\s+mode|accept\s+edits|OpenAI Codex)/i;
+
+/**
+ * Classifies recent non-empty terminal rows into lightweight semantic lines
+ * on the server/parser side so frontends (H5, native apps, etc.) only render.
+ */
+export function extractReaderLines(grid: ScreenGrid, maxLines = 45): ReaderLine[] {
+  const rows = getNonEmptyBottomRows(grid, maxLines);
+  return rows.map((row) => {
+    const text = row.text;
+    let kind: ReaderLineKind = "text";
+    if (READER_RULE_RE.test(text)) {
+      kind = "rule";
+    } else if (READER_USER_RE.test(text)) {
+      kind = "user";
+    } else if (READER_TOOL_RE.test(text)) {
+      kind = "tool";
+    } else if (READER_META_RE.test(text) || FOOTER_HINT_RE.test(row.trimmed)) {
+      kind = "meta";
+    }
+    return { kind, text: kind === "rule" ? "" : text };
+  });
 }
 
 export function isBoxOrFooterLine(trimmed: string): boolean {

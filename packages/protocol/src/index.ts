@@ -8,7 +8,7 @@ export type AgentState =
 
 export type StateSource = "osc7501" | "heuristic";
 
-export type CliHint = "claude" | "pi" | "codex" | "generic";
+export type CliHint = "claude" | "pi" | "codex" | "agy" | "generic";
 
 export interface ForegroundProcess {
   pid: number;
@@ -157,6 +157,107 @@ export interface TerminalMeta {
   contextUsage?: string;
 }
 
+export type ReaderLineKind = "text" | "user" | "tool" | "meta" | "rule";
+
+export interface ReaderLine {
+  kind: ReaderLineKind;
+  text: string;
+}
+
+export type ToolStepKind = "read" | "edit" | "run" | "search" | "web" | "agent" | "other";
+
+export interface TranscriptToolItem {
+  id: string;
+  kind: ToolStepKind;
+  name: string;
+  /** Compact one-line summary of arguments (e.g. command or file path). */
+  summary: string;
+  status: "running" | "done" | "error";
+  /** Line diff counts for edit steps, when available. */
+  added?: number;
+  deleted?: number;
+  /** Whether full input/output detail is available via the on-demand Detail endpoint. */
+  hasDetail?: boolean;
+}
+
+export interface TranscriptStepDetail {
+  id: string;
+  kind: ToolStepKind;
+  name: string;
+  summary: string;
+  status: "running" | "done" | "error";
+  input?: string;
+  output?: string;
+  command?: string;
+  filePath?: string;
+  added?: number;
+  deleted?: number;
+  /** Unified diff lines prefixed with "+", "-", or " " for edit steps. */
+  diffLines?: string[];
+}
+
+export interface TranscriptAskChoice {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface TranscriptAskQuestion {
+  header?: string;
+  text: string;
+  multi?: boolean;
+  options: TranscriptAskChoice[];
+}
+
+export interface TranscriptAsk {
+  id: string;
+  sourceCli: CliHint;
+  questions: TranscriptAskQuestion[];
+}
+
+export type TranscriptEntry =
+  | {
+      id: string;
+      kind: "user";
+      text: string;
+      timestamp?: string;
+    }
+  | {
+      id: string;
+      kind: "assistant";
+      text: string;
+      thinking?: string;
+      tools: TranscriptToolItem[];
+      model?: string;
+      timestamp?: string;
+    }
+  | {
+      id: string;
+      kind: "system";
+      text: string;
+      timestamp?: string;
+    };
+
+export interface TranscriptSnapshot {
+  source: "jsonl" | "none";
+  cli: CliHint;
+  sessionId?: string;
+  filePath?: string;
+  updatedAtMs: number;
+  totalEntries: number;
+  hasMore: boolean;
+  entries: TranscriptEntry[];
+  /** Unresolved structured AskUserQuestion / ask_question from the session log, if any. */
+  activeAsk?: TranscriptAsk | null;
+}
+
+export interface TerminalTranscriptMeta {
+  available: boolean;
+  entryCount: number;
+  updatedAtMs: number;
+  sessionId?: string;
+}
+
 export interface TerminalSnapshot {
   address: string;
   name?: string;
@@ -171,11 +272,19 @@ export interface TerminalSnapshot {
   state: AgentState;
   stateSource: StateSource;
   oscStatus: OscStatusRecord | null;
+  /** Completed turn counter (from herdr-core or heuristic transitions). */
+  turn: number;
+  /** Epoch ms when the terminal's state last changed (used for unread tracking). */
+  statusChangedMs: number;
   stable: boolean;
   lastActivityMs: number;
   meta?: TerminalMeta;
   interaction: ExtractedInteraction;
   previewLines: string[];
+  /** Server-parsed semantic terminal lines for fallback reader rendering. */
+  readerLines: ReaderLine[];
+  /** Lightweight metadata indicating whether a structured JSONL transcript is available. */
+  transcript?: TerminalTranscriptMeta;
 }
 
 export interface GitFileStat {
@@ -191,6 +300,21 @@ export interface GitDiffSnapshot {
   files: GitFileStat[];
   diff: string;
   capturedAtMs: number;
+}
+
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+  hidden: boolean;
+}
+
+export interface FolderBrowseResult {
+  path: string;
+  home: string;
+  parent: string | null;
+  isGitRepo: boolean;
+  folders: FolderEntry[];
 }
 
 export interface CapturedFixture {
@@ -261,4 +385,9 @@ export type ServerWsMessage =
       dataBase64: string;
       /** True when this chunk is a full repaint/reset */
       reset?: boolean;
+    }
+  | {
+      type: "transcript_update";
+      address: string;
+      transcript: TranscriptSnapshot;
     };

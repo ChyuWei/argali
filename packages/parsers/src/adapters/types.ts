@@ -4,7 +4,7 @@ import type {
   ForegroundProcess,
   ScreenGrid,
   TerminalMeta,
-} from "@herdr-lens/protocol";
+} from "@argali/protocol";
 
 export interface AdapterDetectContext {
   argv: string[];

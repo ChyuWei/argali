@@ -5,7 +5,7 @@ import type {
   ScreenGrid,
   TerminalMeta,
   TextInputInteraction,
-} from "@herdr-lens/protocol";
+} from "@argali/protocol";
 import {
   BOX_BORDER_RE,
   buildChoiceInteraction,

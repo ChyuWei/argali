@@ -1,4 +1,4 @@
-import type { ExtractedInteraction, ScreenGrid, TerminalMeta } from "@herdr-lens/protocol";
+import type { ExtractedInteraction, ScreenGrid, TerminalMeta } from "@argali/protocol";
 import {
   looksLikeWorkingGeneric,
   tryExtractConfirm,

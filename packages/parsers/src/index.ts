@@ -6,9 +6,10 @@ import type {
   ScreenGrid,
   TerminalMeta,
   TerminalOnlyInteraction,
-} from "@herdr-lens/protocol";
+} from "@argali/protocol";
 import { computeBottomSnapshotHash, computeVisibleScreenHash } from "./hash.js";
 import {
+  extractReaderLines,
   getNonEmptyBottomRows,
   looksLikeWorkingGeneric,
   tryExtractConfirm,
@@ -19,10 +20,22 @@ import {
 import { claudeAdapter } from "./adapters/claude.js";
 import { piAdapter } from "./adapters/pi.js";
 import { codexAdapter } from "./adapters/codex.js";
+import { agyAdapter } from "./adapters/agy.js";
 import type { AdapterDetectContext, CliParserAdapter } from "./adapters/types.js";
 
-export { computeBottomSnapshotHash, computeVisibleScreenHash };
-export { claudeAdapter, piAdapter, codexAdapter };
+export { computeBottomSnapshotHash, computeVisibleScreenHash, extractReaderLines };
+export {
+  encodeClaudeProjectDir,
+  encodePiSessionDir,
+  parseAgyJsonl,
+  parseClaudeJsonl,
+  parsePiJsonl,
+  parseTranscriptJsonl,
+  parseTranscriptWithDetails,
+  type ParseTranscriptOptions,
+  type ParsedTranscriptResult,
+} from "./transcript/index.js";
+export { claudeAdapter, piAdapter, codexAdapter, agyAdapter };
 export type { AdapterDetectContext, AdapterExtractContext, CliParserAdapter } from "./adapters/types.js";
 
 const NON_AGENT_BINARIES = new Set([
@@ -175,6 +188,7 @@ export const defaultParserRegistry = new ParserRegistry([
   claudeAdapter,
   piAdapter,
   codexAdapter,
+  agyAdapter,
 ]);
 
 export function detectCliHint(
