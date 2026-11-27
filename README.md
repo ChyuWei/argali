@@ -1,79 +1,61 @@
-# Herdr Lens
+# Argali
 
-一个架在 `herdr-core` 之上的**零侵入 Agent GUI 架子**（桌面 & 手机通用）。
+**Argali**（盘羊）是一个架在 `herdr-core` 之上的**轻量、零侵入 Agent GUI 壳层**（Mobile-First H5 / PWA & 桌面浏览器通用）。
 
-核心目标很简单：**不动原生 CLI、不绑死工作流**——直接托管终端里的原生 Agent（当前主攻 **Claude Code** 与 **Pi**），把 TUI 里反人类的选项菜单、确认框和输入框实时抽成顺手的 GUI 控件；同时保留实时终端作为随时可用的逃生舱，识别不到的前台进程（如 `zsh`、`vim`）直接只给纯 Terminal。
-
----
-
-## 1. 做什么 & 不做什么
-
-**我们只把底层架子打磨扎实：**
-* **连接 `herdr-core`**：通过 Framed Unix Socket (`observe: true`) 实时接收原始 VT 流、OSC 7501 状态与前台进程事件，默认对齐 `herdr-core` 原生 headless 尺寸（`200 × 120`，可通过 `FIXED_COLS`/`FIXED_ROWS` 覆盖，避免窄屏折行破坏 TUI）。
-* **纯黑盒交互提取**：宿主机用 `@xterm/headless` 维护完整 Cell 样式网格，只从底部活动窗口提取四类原语（`choice` / `confirm` / `text_input` / `fallback`），附带 `snapshotHash` 乐观锁防误触，再通过 `herdr-core` 的 `terminal.keys` / `terminal.send` 注入按键。
-* **白名单门控**：依托 `herdr-core` 的 `foreground` 进程检测，不在支持范围内的程序直接返回 `terminal_only`，不瞎弹窗。
-* **常驻逃生舱**：实时终端始终可见并带虚拟快捷键栏，任何未识别交互都能直接接管，永不死锁。
-* **全端共用 TS 协议**：Server、Web 与后续手机 App 共享 `@herdr-lens/protocol`。
-
-**我们明确不做：**
-* **不做重型编排**：不替你管 Git Worktree 调度、分支合并或复杂审批流引擎——工作流怎么搭交给用户自己（后续如有工作流，也只作为可选外挂，绝不写死在架子里）。
-* **绝不触碰宿主机默认 `herdr-core`**：默认以隔离 Mock Core 启动；连真实 `herdr-core` 必须显式指定独立 `HC_SOCKET`。
+核心目标很简单：**不动原生 CLI、不装侵入式 Hooks、不绑死工作流**——直接观察托管在 `herdr-core` 中的原生 Coding Agent（当前支持 **Claude Code**、**Pi** 与 **Antigravity CLI (`agy`)**），提供舒展的对话阅读流、一键审批卡片与随时可切回的实时终端逃生舱。
 
 ---
 
-## 2. 立足点：为什么直接托管原生 Terminal？
+## 1. 核心特性
 
-很多同类工具通过 **厂商 SDK、ACP、侵入式 Hooks 或强注入 Skill/MCP** 获取结构化交互。我们刻意避开这四条路：
-
-| 常见路线 | 相比直接托管原生 Terminal 的硬伤 |
-| :--- | :--- |
-| **厂商 SDK / Headless 模式**（如 Claude Code SDK） | 新特性与原生交互（Plan、Slash 命令、热切权限）永远滞后；常强绑 API 按量计费，难以复用原生订阅；遇到未封装交互直接死锁，无终端逃生舱。 |
-| **ACP**（Agent Client Protocol） | 落入“最小公分母陷阱”，社区适配器滞后丢特性；不支持 ACP 的 CLI 无法接入。 |
-| **侵入式 Hooks**（改 `~/.claude/` 配置） | 污染用户全局/仓库配置，与个人或团队 Hook 冲突；各家 CLI 规格碎片化且覆盖不了全部 TUI 弹窗。 |
-| **强注入 Skill / 私有 MCP / Prompt** | 破坏原厂 Prompt Caching、产生持续 Token 税，并干扰模型注意力。 |
-
-直接托管原生 Terminal + 关键帧网格提取 = **100% 复用原厂满血体验与订阅、零配置污染、跨 CLI 通用、随时可掀开终端接管**。
+* **直连 `herdr-core`（Framed Mode, `observe: true`）**：实时订阅原始 VT 流、OSC 7501 状态与前台进程事件，绝不反推前端尺寸破坏远程 PTY 布局。
+* **VT + 只读 JSONL 双轨解析（服务端解析，前端纯渲染）**：
+  * **只读 JSONL 对话历史**：纯只读读取 Claude Code (`~/.claude/projects`)、Pi (`~/.pi/agent/sessions`) 与 Antigravity (`~/.gemini/antigravity-cli/presence` + `brain`) 会话日志，支持 Markdown 渲染、轻量工具步骤摘要、按需懒加载 `Detail`（含着色 Diff）以及结构化 `Ask` 提问提取。
+  * **实时 VT 网格解析**：宿主机 `@xterm/headless` 提取底部权限审批/选择/确认原语（`choice` / `confirm` / `text_input` / `fallback`），附带 `snapshotHash` 乐观锁防误触。
+* **白名单门控 & 常驻逃生舱**：非白名单前台进程（如 `zsh`、`vim`）直接返回 `terminal_only` 不乱弹窗；实时 `xterm.js` 终端 + 虚拟按键栏始终一键可达。
+* **状态追踪与未读提醒**：结合 `herdr-core` 的 `status` / `turn` / `status_ms` 实时展示 `待确认`、`运行中`、`已完成`、`待命`、`异常`，并对后台新完成/新阻塞的会话显示未读圆点与角标。
+* **手机友好 H5 / PWA**：单行顶栏 + 侧滑会话抽屉 + 浮动圆角输入卡 + 可视化目录选择器（`/api/folders`）+ 旁路只读 Git Diff。
+* **绝不触碰宿主机默认 `herdr-core`**：默认以隔离 Mock Core 启动；连真实 `herdr-core` 需显式指定 `HC_SOCKET`。
 
 ---
 
-## 3. 仓库结构
+## 2. 仓库结构
 
 ```text
 .
-├── herdr-core/                   # 官方 herdr-core 源码（只读参考）
 ├── packages/
-│   ├── protocol/                 # @herdr-lens/protocol：前后端 & 手机端共享类型
-│   ├── parsers/                  # @herdr-lens/parsers：独立模块化解析包（Claude / Pi / Codex 适配器 + 注册表）
-│   ├── server/                   # @herdr-lens/server：Framed 客户端、VT 网格、HTTP/WS、Mock Core
-│   └── web/                      # @herdr-lens/web：双栏调试页（实时终端 + 交互卡片 / JSON / Capture）
-└── .github/workflows/ci.yml      # 单测 + 真实 Claude Code / Pi 自动回归 CI
+│   ├── protocol/                 # @argali/protocol：前后端共享协议类型
+│   ├── parsers/                  # @argali/parsers：纯函数零 IO 解析包（VT 适配器 + JSONL 解析器）
+│   ├── server/                   # @argali/server：herdr-core Framed 客户端、VT/JSONL 服务、HTTP/WS、Mock Core
+│   └── web/                      # @argali/web：Mobile-First H5 / PWA 前端（纯渲染）
+└── .github/workflows/ci.yml      # 单测 + 真实 Claude Code / Pi 回归 CI
 ```
 
 ---
 
-## 4. 快速开始
+## 3. 快速开始
 
 ```sh
-# 安装 & 构建
+# 安装依赖 & 构建全部 4 个包
 npm install
 npm run build
 
-# 跑协议编解码、规则单测与 Unix Socket E2E
+# 运行协议编解码、VT/JSONL 解析、目录浏览与 Unix Socket E2E 测试
 npm test
 
-# 跑真实 Claude Code + 本地 Dummy Anthropic SSE Provider 回归测试
-# （零 API 费用，完全隔离临时 HOME / CLAUDE_CONFIG_DIR，自动验收 Trust / API Key / Bash / Write / AskUserQuestion）
+# 跑真实 Claude Code / Pi 隔离回归测试（零 API 费用，完全隔离临时 HOME）
 npm run test:claude-ci
+npm run test:pi-ci
 ```
 
-启动本地调试服务（默认使用隔离 Mock Core，打开 `http://127.0.0.1:4318`，局域网手机也可访问）：
+启动服务（默认隔离 Mock 模式，单端口同时提供 API / WS / H5，打开 `http://127.0.0.1:4318`，局域网/Tailscale 手机也可直接访问）：
 
 ```sh
-npm -w @herdr-lens/server run start
+npm start
 ```
 
-连接你自己独立隔离的 `herdr-core` 测试实例（建议配合独立 `HC_SESSION`）：
+连接你的真实 `herdr-core` 实例（只读观察，不干扰现有会话）：
 
 ```sh
-HC_SOCKET=/path/to/your-isolated.sock FIXED_COLS=200 FIXED_ROWS=120 npm -w @herdr-lens/server run start
+HC_SOCKET=/path/to/your.sock npm start
 ```

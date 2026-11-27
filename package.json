@@ -1,5 +1,5 @@
 {
-  "name": "herdr-lens",
+  "name": "argali",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,11 +7,12 @@
     "packages/*"
   ],
   "scripts": {
-    "dev:server": "npm -w @herdr-lens/server run dev",
-    "dev:web": "npm -w @herdr-lens/web run dev",
-    "build": "npm -w @herdr-lens/protocol run build && npm -w @herdr-lens/parsers run build && npm -w @herdr-lens/server run build && npm -w @herdr-lens/web run build",
-    "test": "npm -w @herdr-lens/server run test",
-    "test:claude-ci": "RUN_CLAUDE_CI=1 npm -w @herdr-lens/server run test -- test/claude-real.integration.test.ts",
-    "test:pi-ci": "RUN_PI_CI=1 npm -w @herdr-lens/server run test -- test/pi-real.integration.test.ts"
+    "start": "npm -w @argali/server run start",
+    "dev:server": "npm -w @argali/server run dev",
+    "dev:web": "npm -w @argali/web run dev",
+    "build": "npm -w @argali/protocol run build && npm -w @argali/parsers run build && npm -w @argali/server run build && npm -w @argali/web run build",
+    "test": "npm -w @argali/server run test",
+    "test:claude-ci": "RUN_CLAUDE_CI=1 npm -w @argali/server run test -- test/claude-real.integration.test.ts",
+    "test:pi-ci": "RUN_PI_CI=1 npm -w @argali/server run test -- test/pi-real.integration.test.ts"
   }
 }

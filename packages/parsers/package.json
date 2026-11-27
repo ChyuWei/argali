@@ -1,5 +1,5 @@
 {
-  "name": "@herdr-lens/parsers",
+  "name": "@argali/parsers",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@herdr-lens/protocol": "*"
+    "@argali/protocol": "*"
   },
   "devDependencies": {
     "typescript": "^5.8.2"
