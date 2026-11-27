@@ -58,6 +58,7 @@ export class ScreenTracker {
   private oscStatus: OscStatusRecord | null = null;
   private foreground: ForegroundProcess | null = null;
   private lastScreenHash = "";
+  private lastStabilityKey = "";
   private lastActivityMs = Date.now();
   private statusChangedMs = Date.now();
   private localTurn = 0;
@@ -90,17 +91,24 @@ export class ScreenTracker {
 
   onGridFrame(grid: ScreenGrid): TrackerStateSnapshot {
     this.lastGrid = grid;
-    const hash = computeVisibleScreenHash(grid);
-    const changed = hash !== this.lastScreenHash;
+    const extracted = this.extractCurrent(grid);
+    const screenHash = computeVisibleScreenHash(grid);
+    const stabilityKey = computeStabilityKey(grid, extracted.interaction);
+    const screenChanged = screenHash !== this.lastScreenHash;
+    const stabilityChanged = stabilityKey !== this.lastStabilityKey;
 
-    if (changed) {
-      this.lastScreenHash = hash;
+    if (screenChanged) {
+      this.lastScreenHash = screenHash;
+    }
+
+    if (stabilityChanged) {
+      this.lastStabilityKey = stabilityKey;
       this.lastActivityMs = Date.now();
       this.stable = false;
       this.scheduleSettle();
     }
 
-    return this.evaluate(grid, changed);
+    return this.evaluate(grid, screenChanged || stabilityChanged, extracted);
   }
 
   /** Force an immediate settled evaluation (useful in tests and manual refresh). */
@@ -108,8 +116,10 @@ export class ScreenTracker {
     this.lastGrid = grid;
     this.clearSettleTimer();
     this.stable = true;
+    const extracted = this.extractCurrent(grid);
     this.lastScreenHash = computeVisibleScreenHash(grid);
-    return this.evaluate(grid, true);
+    this.lastStabilityKey = computeStabilityKey(grid, extracted.interaction);
+    return this.evaluate(grid, true, extracted);
   }
 
   getSnapshot(): TrackerStateSnapshot | null {
@@ -138,7 +148,11 @@ export class ScreenTracker {
     }
   }
 
-  private evaluate(grid: ScreenGrid, emit: boolean): TrackerStateSnapshot {
+  private extractCurrent(grid: ScreenGrid): {
+    cliHint: CliHint;
+    supported: boolean;
+    interaction: ExtractedInteraction;
+  } {
     const cliHint = detectCliHint(this.argv, grid, this.foreground, this.oscStatus?.app);
     const supported = this.supportedClis.includes(cliHint);
     const interaction = extractInteraction(grid, {
@@ -146,6 +160,15 @@ export class ScreenTracker {
       foreground: this.foreground,
       supportedClis: this.supportedClis,
     });
+    return { cliHint, supported, interaction };
+  }
+
+  private evaluate(
+    grid: ScreenGrid,
+    emit: boolean,
+    extracted = this.extractCurrent(grid),
+  ): TrackerStateSnapshot {
+    const { cliHint, supported, interaction } = extracted;
     const { state, source } = this.deriveState(grid, interaction);
     if (state !== this.lastDerivedState) {
       if (this.lastDerivedState === "working" && (state === "done" || state === "idle")) {
@@ -230,6 +253,44 @@ export class ScreenTracker {
 
     return { state: "idle", source: "heuristic" };
   }
+}
+
+function computeStabilityKey(grid: ScreenGrid, interaction: ExtractedInteraction): string {
+  // While blocked on a structured choice or confirm prompt, upper-screen animations
+  // (e.g. Claude Code's blinking tool-call bullet `●` / ` `) must not starve settling.
+  if (interaction.kind === "choice") {
+    return JSON.stringify([
+      "choice",
+      interaction.cli,
+      interaction.ruleId,
+      interaction.intent ?? "",
+      interaction.title ?? "",
+      interaction.contextLines,
+      interaction.activeIndex,
+      interaction.directShortcut,
+      interaction.options.map((o) => [
+        o.index,
+        o.rowIndex,
+        o.shortcutKey ?? "",
+        o.selected,
+        o.label,
+        o.description ?? "",
+      ]),
+    ]);
+  }
+  if (interaction.kind === "confirm") {
+    return JSON.stringify([
+      "confirm",
+      interaction.cli,
+      interaction.ruleId,
+      interaction.question,
+      interaction.contextLines,
+      interaction.yesKey,
+      interaction.noKey,
+      interaction.defaultYes,
+    ]);
+  }
+  return `screen:${computeVisibleScreenHash(grid)}`;
 }
 
 function normalizeOscState(raw: string): AgentState {

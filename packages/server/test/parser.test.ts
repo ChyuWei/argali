@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HeadlessVtGrid } from "../src/vt/grid.js";
+import { ScreenTracker } from "../src/vt/tracker.js";
 import {
   detectCliHint,
   extractInteraction,
@@ -227,5 +228,85 @@ describe("bottom-grid interaction extractor", () => {
       "Show images             true",
       "Image width             60",
     ]);
+  });
+});
+
+describe("ScreenTracker prompt settling with blinking upper animations", () => {
+  it("settles a Claude choice prompt even when an upper tool-call bullet blinks faster than settleMs", async () => {
+    const renderFrame = async (bullet: string, activeIdx = 0) => {
+      const vt = [
+        "\x1b[2J\x1b[H",
+        " ▐▛███▛█   Claude Code v2.1.332",
+        "● Running requested verification shell command.",
+        `${bullet} Creating CI marker file and printing confirmation`,
+        "  ⎿  $ touch herdr-ci-bash.ok && echo HERDR_CI_BASH_OK",
+        "",
+        "────────────────────────────────────────────────────────────────────",
+        " Bash command",
+        " touch herdr-ci-bash.ok && echo HERDR_CI_BASH_OK",
+        " Do you want to proceed?",
+        activeIdx === 0 ? " ❯ 1. Yes" : "   1. Yes",
+        activeIdx === 1 ? " ❯ 2. No" : "   2. No",
+        " Esc to cancel · Tab to amend",
+      ].join("\r\n");
+      return gridFromVt(vt, 120, 20);
+    };
+
+    const frameDotOn = await renderFrame("●", 0);
+    const frameDotOff = await renderFrame(" ", 0);
+    const frameMoved = await renderFrame("●", 1);
+
+    vi.useFakeTimers();
+    const tracker = new ScreenTracker({ argv: ["claude"], settleMs: 600 });
+    try {
+      let snap = tracker.onGridFrame(frameDotOn);
+      expect(snap.interaction.kind).toBe("choice");
+      expect(snap.stable).toBe(false);
+
+      // Blink every 250ms (< settleMs=600ms): must NOT starve settling.
+      vi.advanceTimersByTime(250);
+      snap = tracker.onGridFrame(frameDotOff);
+      expect(snap.stable).toBe(false);
+
+      vi.advanceTimersByTime(250);
+      snap = tracker.onGridFrame(frameDotOn);
+      expect(snap.stable).toBe(false);
+
+      vi.advanceTimersByTime(150);
+      expect(tracker.getSnapshot()?.stable).toBe(true);
+
+      // Continued blinking once settled keeps stable=true.
+      snap = tracker.onGridFrame(frameDotOff);
+      expect(snap.stable).toBe(true);
+
+      // Actually changing the active selection resets stability until settleMs elapses again.
+      snap = tracker.onGridFrame(frameMoved);
+      expect(snap.stable).toBe(false);
+      vi.advanceTimersByTime(600);
+      expect(tracker.getSnapshot()?.stable).toBe(true);
+    } finally {
+      tracker.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("still keeps non-prompt screens unstable while output is changing", async () => {
+    const frameA = await gridFromVt("\x1b[2J\x1b[H⠋ Compiling module A", 120, 10);
+    const frameB = await gridFromVt("\x1b[2J\x1b[H⠙ Compiling module A", 120, 10);
+
+    vi.useFakeTimers();
+    const tracker = new ScreenTracker({ argv: ["claude"], settleMs: 600 });
+    try {
+      expect(tracker.onGridFrame(frameA).stable).toBe(false);
+      vi.advanceTimersByTime(300);
+      expect(tracker.onGridFrame(frameB).stable).toBe(false);
+      vi.advanceTimersByTime(300);
+      expect(tracker.onGridFrame(frameA).stable).toBe(false);
+      vi.advanceTimersByTime(600);
+      expect(tracker.getSnapshot()?.stable).toBe(true);
+    } finally {
+      tracker.dispose();
+      vi.useRealTimers();
+    }
   });
 });
