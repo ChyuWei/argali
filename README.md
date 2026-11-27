@@ -1,60 +1,62 @@
 # Argali
 
-**Argali**（盘羊）是一个架在 `herdr-core` 之上的**轻量、零侵入 Agent GUI 壳层**（Mobile-First H5 / PWA & 桌面浏览器通用）。
+**English** · [简体中文](README.zh-CN.md)
 
-核心目标很简单：**不动原生 CLI、不装侵入式 Hooks、不绑死工作流**——直接观察托管在 `herdr-core` 中的原生 Coding Agent（当前支持 **Claude Code**、**Pi** 与 **Antigravity CLI (`agy`)**），提供舒展的对话阅读流、一键审批卡片与随时可切回的实时终端逃生舱。
+A lightweight, zero-intrusion GUI shell for coding agents running on [`herdr-core`](https://github.com/herdrdev/herdr-core) — built for mobile-first H5 / PWA and desktop browsers.
 
----
-
-## 1. 核心特性
-
-* **直连 `herdr-core`（Framed Mode, `observe: true`）**：实时订阅原始 VT 流、OSC 7501 状态与前台进程事件，绝不反推前端尺寸破坏远程 PTY 布局。
-* **VT + 只读 JSONL 双轨解析（服务端解析，前端纯渲染）**：
-  * **只读 JSONL 对话历史**：纯只读读取 Claude Code (`~/.claude/projects`)、Pi (`~/.pi/agent/sessions`) 与 Antigravity (`~/.gemini/antigravity-cli/presence` + `brain`) 会话日志，支持 Markdown 渲染、轻量工具步骤摘要、按需懒加载 `Detail`（含着色 Diff）以及结构化 `Ask` 提问提取。
-  * **实时 VT 网格解析**：宿主机 `@xterm/headless` 提取底部权限审批/选择/确认原语（`choice` / `confirm` / `text_input` / `fallback`），附带 `snapshotHash` 乐观锁防误触。
-* **白名单门控 & 常驻逃生舱**：非白名单前台进程（如 `zsh`、`vim`）直接返回 `terminal_only` 不乱弹窗；实时 `xterm.js` 终端 + 虚拟按键栏始终一键可达。
-* **状态追踪与未读提醒**：结合 `herdr-core` 的 `status` / `turn` / `status_ms` 实时展示 `待确认`、`运行中`、`已完成`、`待命`、`异常`，并对后台新完成/新阻塞的会话显示未读圆点与角标。
-* **手机友好 H5 / PWA**：单行顶栏 + 侧滑会话抽屉 + 浮动圆角输入卡 + 可视化目录选择器（`/api/folders`）+ 旁路只读 Git Diff。
-* **绝不触碰宿主机默认 `herdr-core`**：默认以隔离 Mock Core 启动；连真实 `herdr-core` 需显式指定 `HC_SOCKET`。
+Argali keeps your native CLIs untouched: **no vendor SDKs, no ACP wrappers, no invasive hooks, and no forced workflows.** It observes native coding agents hosted inside `herdr-core` (currently **Claude Code**, **Pi**, and **Antigravity CLI (`agy`)**), surfacing a clean Markdown conversation stream, tap-to-approve prompt cards, and an always-accessible live terminal escape hatch.
 
 ---
 
-## 2. 仓库结构
+## Key Features
+
+* **Direct `herdr-core` integration (`observe: true`)**: Connects over `herdr-core`'s framed Unix socket protocol to stream raw VT bytes, OSC 7501 status updates, and foreground process tracking — never pushing browser dimensions back to disturb remote PTY layouts.
+* **Hybrid VT + Read-Only JSONL Parsing (server parses, client renders)**:
+  * **Read-only JSONL transcripts**: Reads native session logs from Claude Code (`~/.claude/projects`), Pi (`~/.pi/agent/sessions`), and Antigravity CLI (`~/.gemini/antigravity-cli/presence` + `brain`) strictly read-only. Renders Markdown replies, normalized tool steps (`read` / `edit` / `run` / `search` / `web` / `agent`), on-demand step `Detail` (including colored diffs), and structured `Ask` prompts.
+  * **Live VT grid extraction**: Maintains a host-side `@xterm/headless` cell grid to extract real-time bottom-window interactions (`choice` / `confirm` / `text_input` / `fallback`) with optimistic-lock `snapshotHash` verification before injecting keys.
+* **Allowlist Gate & Live Terminal Escape Hatch**: Foreground processes outside the supported parser allowlist (e.g. `zsh`, `vim`) cleanly stay in `terminal_only` mode with zero false cards. A full live `xterm.js` terminal and virtual keybar remain one tap away at all times.
+* **Agent Status & Unread Tracking**: Combines `herdr-core`'s `status`, `turn`, and `status_ms` signals to display `blocked`, `working`, `done`, `idle`, and `error` states, with per-device unread dots and mobile menu badges for background completions.
+* **Mobile-First H5 / PWA**: Single-row header, slide-over session drawer, floating card composer, interactive folder picker (`GET /api/folders`), and side-channel read-only Git diff viewer.
+* **Host Isolation by Default**: Starts against an isolated in-memory Mock Core unless `HC_SOCKET` is explicitly provided, so it never touches your running `herdr-core` session by accident.
+
+---
+
+## Repository Structure
 
 ```text
 .
 ├── packages/
-│   ├── protocol/                 # @argali/protocol：前后端共享协议类型
-│   ├── parsers/                  # @argali/parsers：纯函数零 IO 解析包（VT 适配器 + JSONL 解析器）
-│   ├── server/                   # @argali/server：herdr-core Framed 客户端、VT/JSONL 服务、HTTP/WS、Mock Core
-│   └── web/                      # @argali/web：Mobile-First H5 / PWA 前端（纯渲染）
-└── .github/workflows/ci.yml      # 单测 + 真实 Claude Code / Pi 回归 CI
+│   ├── protocol/                 # @argali/protocol: shared TypeScript protocol types
+│   ├── parsers/                  # @argali/parsers: zero-IO VT adapters & JSONL transcript parsers
+│   ├── server/                   # @argali/server: herdr-core framed client, VT/JSONL services, HTTP/WS, mock core
+│   └── web/                      # @argali/web: mobile-first H5 / PWA frontend (pure renderer)
+└── .github/workflows/ci.yml      # Unit, E2E, and isolated real Claude Code / Pi CI suites
 ```
 
 ---
 
-## 3. 快速开始
+## Quick Start
 
 ```sh
-# 安装依赖 & 构建全部 4 个包
+# Install dependencies and build all 4 workspace packages
 npm install
 npm run build
 
-# 运行协议编解码、VT/JSONL 解析、目录浏览与 Unix Socket E2E 测试
+# Run wire protocol, parser, transcript, folder browser, and Unix socket E2E tests
 npm test
 
-# 跑真实 Claude Code / Pi 隔离回归测试（零 API 费用，完全隔离临时 HOME）
+# Run isolated real Claude Code / Pi parser integration tests (zero API cost, temp HOME)
 npm run test:claude-ci
 npm run test:pi-ci
 ```
 
-启动服务（默认隔离 Mock 模式，单端口同时提供 API / WS / H5，打开 `http://127.0.0.1:4318`，局域网/Tailscale 手机也可直接访问）：
+Start the server (runs in isolated Mock mode by default, serving HTTP API, WebSocket, and H5 on `http://0.0.0.0:4318` for desktop and LAN / Tailscale phones):
 
 ```sh
 npm start
 ```
 
-连接你的真实 `herdr-core` 实例（只读观察，不干扰现有会话）：
+Connect to a real `herdr-core` instance in read-only observe mode:
 
 ```sh
 HC_SOCKET=/path/to/your.sock npm start
